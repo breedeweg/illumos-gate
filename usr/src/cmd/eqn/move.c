@@ -26,7 +26,7 @@ move(int dir, int amt, int p)
 #else	/* NEQN */
 	a = VERT((amt+49)/50);	/* nearest number of half-lines */
 #endif	/* NEQN */
-	printf(".ds %d ", yyval);
+	printf(".ds %d ", (int)yyval);
 	if (dir == FWD || dir == BACK)	/* fwd, back */
 		printf("\\h'%s%du'\\*(%d\n", (dir == BACK) ? "-" : "", a, p);
 	else if (dir == UP)
@@ -35,5 +35,5 @@ move(int dir, int amt, int p)
 		printf("\\v'%du'\\*(%d\\v'-%du'\n", a, p, a);
 	if (dbg)
 		printf(".\tmove %d dir %d amt %d; h=%d b=%d\n",
-		    p, dir, a, eht[yyval], ebase[yyval]);
+		    p, dir, a, eht[(int)yyval], ebase[(int)yyval]);
 }

@@ -27,7 +27,6 @@ YFLAGS =	-d
 CPPFLAGS =	-DNEQN -I. -I.. $(CPPFLAGS.master)
 LDFLAGS +=	$(MAPFILE.NGB:%=-Wl,-M%)
 
-CERRWARN +=	-_gcc=-Wno-implicit-function-declaration
 CERRWARN +=	$(CNOWARN_UNINIT)
 
 # because of labels from yacc

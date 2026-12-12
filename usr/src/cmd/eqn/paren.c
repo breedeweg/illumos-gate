@@ -50,7 +50,7 @@ paren(int leftc, int p1, int rightc)
 		ebase[yyval] -= VERT(1);
 	v = b1 - h1/2 + VERT(1);
 #endif	/* NEQN */
-	printf(".ds %d \\|\\v'%du'", yyval, v);
+	printf(".ds %d \\|\\v'%du'", (int)yyval, v);
 	switch (leftc) {
 		case 'n':	/* nothing */
 		case '\0':
@@ -130,7 +130,7 @@ paren(int leftc, int p1, int rightc)
 	printf("\n");
 	if (dbg)
 		printf(".\tcurly: h=%d b=%d n=%d v=%d l=%c, r=%c\n",
-		    eht[yyval], ebase[yyval], n, v, leftc, rightc);
+		    eht[(int)yyval], ebase[(int)yyval], n, v, leftc, rightc);
 }
 
 void

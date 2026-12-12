@@ -70,8 +70,8 @@ matrix(int p1)
 	lfont[yyval] = rfont[yyval] = 0;
 	if (dbg)
 		printf(".\tmatrix S%d: r=%d, c=%d, h=%d, b=%d\n",
-		    yyval, nrow, ncol, eht[yyval], ebase[yyval]);
-	printf(".ds %d \"", yyval);
+		    (int)yyval, nrow, ncol, eht[(int)yyval], ebase[(int)yyval]);
+	printf(".ds %d \"", (int)yyval);
 	for (i = 0; i < ncol; i++) {
 		printf("\\*(%d%s", val[i], i == ncol-1 ? "" : space);
 		ofree(val[i]);

@@ -36,16 +36,16 @@ funny(int n)
 	}
 #ifndef NEQN
 	printf(".ds %d \\s%d\\v'.3m'\\s+5%s\\s-5\\v'-.3m'\\s%d\n",
-	    yyval, ps, f, ps);
+	    (int)yyval, ps, f, ps);
 	eht[yyval] = VERT(EM(1.0, ps+5) - EM(0.2, ps));
 	ebase[yyval] = VERT(EM(0.3, ps));
 #else	/* NEQN */
-	printf(".ds %d %s\n", yyval, f);
+	printf(".ds %d %s\n", (int)yyval, f);
 	eht[yyval] = VERT(2);
 	ebase[yyval] = 0;
 #endif	/* NEQN */
 	if (dbg)
 		printf(".\tfunny: S%d <- %s; h=%d b=%d\n",
-		    yyval, f, eht[yyval], ebase[yyval]);
+		    (int)yyval, f, eht[(int)yyval], ebase[(int)yyval]);
 	lfont[yyval] = rfont[yyval] = ROM;
 }

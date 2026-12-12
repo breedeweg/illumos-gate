@@ -203,7 +203,6 @@ lookup(tbl *tblp[], char *name, char *defn)
 	tbl *p;
 	int h;
 	unsigned char *s = (unsigned char *)name;
-	char *malloc();
 
 	for (h = 0; *s != '\0'; )
 		h += *s++;
@@ -234,7 +233,7 @@ init_tbl(void)	/* initialize all tables */
 	int i;
 
 	for (i = 0; keyword[i].key != NULL; i++)
-		lookup(keytbl, keyword[i].key, (char *)keyword[i].keyval);
+		lookup(keytbl, keyword[i].key, (char *)(intptr_t)keyword[i].keyval);
 	for (i = 0; resword[i].res != NULL; i++)
 		lookup(restbl, resword[i].res, resword[i].resval);
 }

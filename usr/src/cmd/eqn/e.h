@@ -60,9 +60,14 @@ extern int	eht[];
 extern int	ebase[];
 extern int	lfont[];
 extern int	rfont[];
-extern int	yyval;
-extern int	*yypv;
-extern int	yylval;
+/* LP64: the parser value carries token pointers as well as numbers */
+#include <stdint.h>
+#ifndef YYSTYPE
+#define	YYSTYPE	intptr_t
+#endif
+extern YYSTYPE	yyval;
+extern YYSTYPE	*yypv;
+extern YYSTYPE	yylval;
 extern int	eqnreg, eqnht;
 extern int	lefteq, righteq;
 extern int	lastchar;	/* last character read by lex */
@@ -78,5 +83,7 @@ extern  char    *spaceval;  /* use in place of normal \x (for pic) */
 #ifdef	__cplusplus
 }
 #endif
+
+#include "proto.h"
 
 #endif	/* _E_H */

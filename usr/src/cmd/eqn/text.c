@@ -71,9 +71,9 @@ text(int t, char *p1)
 	}
 	if (dbg)
 		printf(".\t%dtext: S%d <- %s; b=%d,h=%d,lf=%c,rf=%c\n",
-		    t, yyval, p, ebase[yyval], eht[yyval], lfont[yyval],
-		    rfont[yyval]);
-	printf(".ds %d \"%s\n", yyval, p);
+		    t, (int)yyval, p, ebase[(int)yyval], eht[(int)yyval], lfont[(int)yyval],
+		    rfont[(int)yyval]);
+	printf(".ds %d \"%s\n", (int)yyval, p);
 }
 
 int

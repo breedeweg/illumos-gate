@@ -45,11 +45,11 @@ setintegral(void)
 	f = "\\(is";
 #ifndef NEQN
 	printf(".ds %d \\s%d\\v'.1m'\\s+4%s\\s-4\\v'-.1m'\\s%d\n",
-	    yyval, ps, f, ps);
+	    (int)yyval, ps, f, ps);
 	eht[yyval] = VERT(EM(1.15, ps+4));
 	ebase[yyval] = VERT(EM(0.3, ps));
 #else	/* NEQN */
-	printf(".ds %d %s\n", yyval, f);
+	printf(".ds %d %s\n", (int)yyval, f);
 	eht[yyval] = VERT(2);
 	ebase[yyval] = 0;
 #endif	/* NEQN */

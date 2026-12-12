@@ -29,7 +29,7 @@ lineup(int p1)
 	markline = 1;
 	if (p1 == 0) {
 		yyval = oalloc();
-		printf(".ds %d \\h'|\\n(97u'\n", yyval);
+		printf(".ds %d \\h'|\\n(97u'\n", (int)yyval);
 	}
 	if (dbg) printf(".\tlineup %d\n", p1);
 }

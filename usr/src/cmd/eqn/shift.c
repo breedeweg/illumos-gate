@@ -81,11 +81,11 @@ bshiftb(int p1, int dir, int p2)
 	}
 	if (dbg)
 		printf(".\tb:b shift b: S%d <- S%d vert %d S%d vert %d; "
-		    "b=%d, h=%d\n", yyval, p1, shval, p2, -shval,
-		    ebase[yyval], eht[yyval]);
+		    "b=%d, h=%d\n", (int)yyval, p1, shval, p2, -shval,
+		    ebase[(int)yyval], eht[(int)yyval]);
 #ifndef NEQN
 	printf(".as %d \\v'%du'\\s-%d%s\\*(%d\\s+%d%s\\v'%du'\n",
-	    yyval, shval, diffps, sh1, p2, diffps, sh2, -shval);
+	    (int)yyval, shval, diffps, sh1, p2, diffps, sh2, -shval);
 	ps += deltaps;
 	if (rfont[p2] == ITAL)
 		rfont[p1] = 0;
@@ -93,7 +93,7 @@ bshiftb(int p1, int dir, int p2)
 		rfont[p1] = rfont[p2];
 #else	/* NEQN */
 	printf(".as %d \\v'%du'\\*(%d\\v'%du'\n",
-	    yyval, shval, p2, -shval);
+	    (int)yyval, shval, p2, -shval);
 #endif	/* NEQN */
 	ofree(p2);
 }
@@ -103,7 +103,7 @@ shift(int p1)
 {
 	ps -= deltaps;
 	yyval = p1;
-	if (dbg) printf(".\tshift: %d;ps=%d\n", yyval, ps);
+	if (dbg) printf(".\tshift: %d;ps=%d\n", (int)yyval, ps);
 }
 
 void
@@ -116,7 +116,7 @@ shift2(int p1, int p2, int p3)
 
 	treg = oalloc();
 	yyval = p1;
-	if (dbg) printf(".\tshift2 s%d <- %d %d %d\n", yyval, p1, p2, p3);
+	if (dbg) printf(".\tshift2 s%d <- %d %d %d\n", (int)yyval, p1, p2, p3);
 	effps = EFFPS(ps+deltaps);
 #ifndef NEQN
 	eht[p3] = h3 = VERT((eht[p3] * effps) / EFFPS(ps));

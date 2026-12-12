@@ -12,6 +12,7 @@
  */
 
 #include "e.h"
+#include <stdarg.h>
 #include <stdlib.h>
 #include <locale.h>
 
@@ -20,7 +21,6 @@
 char in[MAXLINE+1];	/* input buffer */
 int noeqn;
 
-void error(int, char *, char *);
 
 static void do_inline(void);
 int eqn(int, char *[]);
@@ -242,8 +242,9 @@ endargs:
 		openinfile();	/* opens up the first input file */
 }
 
+/* ARGSUSED */
 void
-yyerror(void)
+yyerror(char *s)
 {
 }
 
@@ -257,18 +258,28 @@ init(void)
 	printf(".ft %c\n", ft);
 }
 
+/*
+ * Callers pass zero or one argument for s1 (a string or a number), so this is
+ * variadic rather than error(fatal, s1, s2) called with missing arguments.
+ */
 void
-error(int fatal, char *s1, char *s2)
+error(int fatal, char *s1, ...)
 {
+	va_list ap;
+
 	if (fatal > 0)
 		printf(gettext("eqn fatal error: "));
-	printf(s1, s2);
+	va_start(ap, s1);
+	vprintf(s1, ap);
+	va_end(ap);
 	printf(gettext("\nfile %s, between lines %d and %d\n"),
 	    svargv[ifile], eqline, linect);
 	fprintf(stderr, gettext("eqn: "));
 	if (fatal > 0)
 		fprintf(stderr, gettext("fatal error: "));
-	fprintf(stderr, s1, s2);
+	va_start(ap, s1);
+	vfprintf(stderr, s1, ap);
+	va_end(ap);
 	fprintf(stderr, gettext("\nfile %s, between lines %d and %d\n"),
 	    svargv[ifile], eqline, linect);
 	if (fatal > 0)

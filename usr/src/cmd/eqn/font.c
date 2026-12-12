@@ -43,9 +43,9 @@ font(int p1, int p2)
 	lfont[yyval] = rfont[yyval] = ft == ITAL ? ITAL : ROM;
 	if (dbg)
 		printf(".\tb:fb: S%d <- \\f%c S%d \\f%c b=%d,h=%d,lf=%c,"
-		    "rf=%c\n", yyval, ft, p2, p1, ebase[yyval], eht[yyval],
-		    lfont[yyval], rfont[yyval]);
-	printf(".ds %d \\f%c\\*(%d\\f%c\n", yyval, ft, p2, p1);
+		    "rf=%c\n", (int)yyval, ft, p2, p1, ebase[(int)yyval], eht[(int)yyval],
+		    lfont[(int)yyval], rfont[(int)yyval]);
+	printf(".ds %d \\f%c\\*(%d\\f%c\n", (int)yyval, ft, p2, p1);
 	ft = p1;
 	printf(".ft %c\n", ft);
 }

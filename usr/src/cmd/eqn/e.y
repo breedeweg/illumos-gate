@@ -134,12 +134,12 @@ diacrit	: HAT	{ $$ = HAT; }
 	;
 
 from	: FROM	{ $$=ps; ps -= 3; fromflg = 1;
-		if(dbg)printf(".\tfrom: old ps %d, new ps %d, fflg %d\n", $$, ps, fromflg);
+		if(dbg)printf(".\tfrom: old ps %d, new ps %d, fflg %d\n", (int)$$, ps, fromflg);
 		}
 	;
 
 to	: TO	{ $$=ps; if(fromflg==0)ps -= 3; 
-			if(dbg)printf(".\tto: old ps %d, new ps %d\n", $$, ps);
+			if(dbg)printf(".\tto: old ps %d, new ps %d\n", (int)$$, ps);
 		}
 	;
 
