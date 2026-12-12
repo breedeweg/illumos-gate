@@ -281,6 +281,7 @@ COMMON_SUBDIRS=	\
 	nsadmin		\
 	nscd		\
 	oamuser		\
+	oawk		\
 	od		\
 	pack		\
 	pagesize	\
@@ -331,6 +332,7 @@ COMMON_SUBDIRS=	\
 	rcap		\
 	rcm_daemon	\
 	rctladm		\
+	refer		\
 	regcmp		\
 	renice		\
 	rm		\
@@ -369,6 +371,7 @@ COMMON_SUBDIRS=	\
 	spell		\
 	split		\
 	sqlite		\
+	srchtxt		\
 	srptadm		\
 	srptsvc		\
 	ssh		\
@@ -472,11 +475,8 @@ $(ENABLE_JAVA)COMMON_SUBDIRS += $(JAVA_SUBDIRS)
 # gss - not 64bit clean
 # isns - not 64bit clean
 # luxadm - super confused about platforms, and probably needs libs
-# oawk - not 64bit clean?
 # prtdiag - not ported
-# refer - not 64bit clean
 # sh - not 64bit clean
-# srchtxt - not 64bit clean
 # tbl - not 64bit clean
 # troff - not 64bit clean
 # tsol - not ported (or 64bit clean)
@@ -491,12 +491,9 @@ $(NOT_AARCH64_BLD)COMMON_SUBDIRS +=	\
 	isns		\
 	latencytop	\
 	luxadm		\
-	oawk		\
 	powertop	\
 	prtdiag		\
-	refer		\
 	sh		\
-	srchtxt		\
 	tbl		\
 	troff		\
 	tsol		\
