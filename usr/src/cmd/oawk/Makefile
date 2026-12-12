@@ -48,6 +48,7 @@ MAKEPRCTAB =	$(NATIVEDIR)/makeprctab
 
 NATIVEOBJS =	$(NATIVEDIR)/makeprctab.o $(NATIVEDIR)/tmptoken.o
 $(MAKEPRCTAB) :=	CC = $(NATIVECC)
+$(MAKEPRCTAB) :=	CFLAGS = $(NATIVE_CFLAGS)
 $(MAKEPRCTAB) :=	POST_PROCESS=
 $(MAKEPRCTAB) :=	POST_PROCESS_O=
 $(MAKEPRCTAB) :=	ADJUNCT_LIBS += libm.so libc.so
@@ -61,7 +62,6 @@ LDLIBS += -lm
 CPPFLAGS =      -I. $(CPPFLAGS.master)
 CPPFLAGS +=	-D_FILE_OFFSET_BITS=64
 
-CERRWARN +=	-_gcc=-Wno-implicit-function-declaration
 CERRWARN +=	-_gcc=-Wno-unused-variable
 CERRWARN +=	-_gcc=-Wno-extra
 CERRWARN +=	-_gcc=-Wno-parentheses

@@ -27,6 +27,12 @@
 #include	<locale.h>
 #include	<euc.h>
 #include	<widec.h>
+#include	<stdlib.h>
+#include	<string.h>
+#include	<stdint.h>
+#ifndef	YYSTYPE
+#define	YYSTYPE	intptr_t
+#endif
 #define	xfree(a)	{ if (a!=NULL) { yfree(a); a=NULL; } }
 #define	yfree free
 #ifdef	DEBUG
@@ -99,11 +105,28 @@ typedef struct nd {
 	char	ntype;
 	char	subtype;
 	struct nd *nnext;
-	int	nobj;
+	intptr_t nobj;
 	struct nd *narg[];
 } NODE;
 
 extern NODE	*winner;
+
+/*
+ * LP64: every function whose result is used outside its own file must be
+ * declared, or C assumes it returns int and truncates the pointer.  The parser
+ * value (YYSTYPE) and NODE.nobj carry both token numbers and pointers, so they
+ * are intptr_t.
+ */
+struct fa;
+extern struct fa *makedfa();
+extern int	match(), getrec(), isanumber(), yyerror(), hash(),
+		yyparse(void), yylex(void);
+extern void	startreg();
+extern CELL	*fieldadr(), *execute(), *gettemp(void), *nodetoobj();
+extern NODE	*nodealloc(), *exptostat(), *node0(), *node1(), *node2(),
+		*node3(), *node4(), *stat1(), *stat2(), *stat3(), *stat4(),
+		*op1(), *op2(), *op3(), *valtonode(), *pa2stat(), *linkum(),
+		*genprint(void);
 
 /* ctypes */
 #define	OCELL	1

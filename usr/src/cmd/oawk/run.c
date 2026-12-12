@@ -780,7 +780,7 @@ dopa2(NODE **a, int n)
 
 
 
-	pair = (int) a[3];
+	pair = (int)(intptr_t)a[3];
 	if (pairstack[pair] == 0) {
 		x = execute(a[0]);
 		if (istrue(x))
@@ -815,7 +815,7 @@ aprintf(NODE **a, int n)
 		tempfree(x);
 		return (true);
 	}
-	redirprint(x->sval, (int)a[1], a[2]);
+	redirprint(x->sval, (int)(intptr_t)a[1], a[2]);
 	return (x);
 }
 
@@ -1062,7 +1062,7 @@ fncn(NODE **a, int n)
 	int t;
 	wchar_t *wp;
 
-	t = (int) a[0];
+	t = (int)(intptr_t)a[0];
 	x = execute(a[1]);
 	if (t == FLENGTH)
 		u = (awkfloat) wslen(getsval(x));
@@ -1143,7 +1143,7 @@ print(NODE **a, int n)
 		return (true);
 	}
 
-	redirprint(bp, (int)a[1], a[2]);
+	redirprint(bp, (int)(intptr_t)a[1], a[2]);
 	if (bp != s)
 		free(bp);
 	return (false);

@@ -35,10 +35,14 @@
 %Start A str chc sc reg comment
 
 %{
+#include	<stdint.h>
+#define	YYSTYPE	intptr_t
 #include	"awk.h"
 #include	"awk.def"
 #undef	input	/* defeat lex */
-extern int	yylval;
+extern YYSTYPE	yylval;
+int	yycgid(wchar_t);
+extern int	wsscanf(wchar_t *, const char *, ...);
 extern int	mustfld;
 
 long long	lineno	= 1;
@@ -104,19 +108,19 @@ WS	[ \t]
 <A>"$"{D}+	{
 		static wchar_t L_record[] = L"$record";
 		if (watoi(yytext+1)==0) {
-				yylval = (int)lookup(L_record, symtab, 0);
+				yylval = (intptr_t)lookup(L_record, symtab, 0);
 				RETURN(STRING);
 			} else {
-				yylval = fieldadr(watoi(yytext+1));
+				yylval = (intptr_t)fieldadr(watoi(yytext+1));
 				RETURN(FIELD);
 			}
 		}
 <A>"$"{WS}*	{ RETURN(INDIRECT); }
 <A>NF		{ mustfld=1;
-		yylval = (int)setsymtab(yytext, NULL, 0.0, NUM, symtab);
+		yylval = (intptr_t)setsymtab(yytext, NULL, 0.0, NUM, symtab);
 		RETURN(VAR); }
 <A>({D}+("."?){D}*|"."{D}+)((e|E)("+"|-)?{D}+)?	{
-		yylval = (int)setsymtab(yytext, NULL, watof(yytext),
+		yylval = (intptr_t)setsymtab(yytext, NULL, watof(yytext),
 			CON|NUM, symtab); RETURN(NUMBER); }
 <A>"}"{WS}*\n	{ BEGIN sc; lineno++; RETURN(';'); }
 <A>"}"		{ BEGIN sc; RETURN(';'); }
@@ -145,7 +149,7 @@ WS	[ \t]
 <A>sqrt		{ yylval = FSQRT; RETURN(FNCN); }
 <A>{A}{B}*	{
 		static wchar_t L_0[] = { 0 };
-		yylval = (int)setsymtab(yytext, tostring(L_0), 0.0, STR|NUM,
+		yylval = (intptr_t)setsymtab(yytext, tostring(L_0), 0.0, STR|NUM,
 			symtab);
 		RETURN(VAR);
 		}
@@ -169,7 +173,8 @@ WS	[ \t]
 <reg>")"	RETURN(')');
 <reg>"^"	RETURN('^');
 <reg>"$"	RETURN('$');
-<reg>\\{D}{D}{D}	{ wsscanf(yytext+1, "%o", &yylval); RETURN(CHAR); }
+<reg>\\{D}{D}{D}	{ int c; wsscanf(yytext+1, "%o", &c); yylval = c;
+			RETURN(CHAR); }
 <reg>\\.	{	if (yytext[1]=='n') yylval = '\n';
 			else if (yytext[1] == 't') yylval = '\t';
 			else if (yytext[1] == 'b') yylval = '\b';
@@ -184,7 +189,7 @@ WS	[ \t]
 
 <str>\"		{ wchar_t *s; BEGIN A; cbuf[clen]=0; s = tostring(cbuf);
 		cbuf[clen] = ' '; cbuf[++clen] = 0;
-		yylval = (int)setsymtab(cbuf, s, 0.0, CON|STR, symtab);
+		yylval = (intptr_t)setsymtab(cbuf, s, 0.0, CON|STR, symtab);
 		RETURN(STRING); }
 <str>\n		{ yyerror("newline in string"); lineno++; BEGIN A; }
 <str>"\\\""	{ cbuf[clen++]='"'; }
@@ -203,7 +208,7 @@ WS	[ \t]
 <str>.		{ CADD; }
 
 <chc>"\\""]"	{ cbuf[clen++]=']'; }
-<chc>"]"	{ BEGIN reg; cbuf[clen]=0; yylval = (int)tostring(cbuf);
+<chc>"]"	{ BEGIN reg; cbuf[clen]=0; yylval = (intptr_t)tostring(cbuf);
 		if (cflag==0) { RETURN(CCL); }
 		else { RETURN(NCCL); } }
 <chc>\n		{ yyerror("newline in character class"); lineno++; BEGIN A; }

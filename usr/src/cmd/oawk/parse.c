@@ -48,7 +48,7 @@ NODE *exptostat(NODE *a)
 
 
 
-NODE *node0(int a)
+NODE *node0(intptr_t a)
 {
 	NODE *x;
 	x = nodealloc(0);	/* No space for narg */
@@ -60,7 +60,7 @@ NODE *node0(int a)
 
 
 
-NODE *node1(int a, NODE *b)
+NODE *node1(intptr_t a, NODE *b)
 {
 	NODE *x;
 	x = nodealloc(1);
@@ -73,7 +73,7 @@ NODE *node1(int a, NODE *b)
 
 
 
-NODE *node2(int a, NODE *b, NODE *c)
+NODE *node2(intptr_t a, NODE *b, NODE *c)
 {
 	NODE *x;
 	x = nodealloc(2);
@@ -87,7 +87,7 @@ NODE *node2(int a, NODE *b, NODE *c)
 
 
 
-NODE *node3(int a, NODE *b, NODE *c, NODE *d)
+NODE *node3(intptr_t a, NODE *b, NODE *c, NODE *d)
 {
 	NODE *x;
 	x = nodealloc(3);
@@ -102,7 +102,7 @@ NODE *node3(int a, NODE *b, NODE *c, NODE *d)
 
 
 
-NODE *node4(int a, NODE *b, NODE *c, NODE *d, NODE *e)
+NODE *node4(intptr_t a, NODE *b, NODE *c, NODE *d, NODE *e)
 {
 	NODE *x;
 	x = nodealloc(4);
@@ -198,7 +198,7 @@ NODE *stat4(int a, NODE *b, NODE *c, NODE *d, NODE *e)
 NODE *valtonode(CELL *a, int b)
 {
 	NODE *x;
-	x = node0((uintptr_t)a);
+	x = node0((intptr_t)a);
 	x->ntype = NVALUE;
 	x->subtype = b;
 	return (x);
@@ -210,7 +210,7 @@ NODE *valtonode(CELL *a, int b)
 NODE *pa2stat(NODE *a, NODE *b, NODE *c)
 {
 	NODE *x;
-	x = node4(PASTAT2, a, b, c, (NODE *) paircnt);
+	x = node4(PASTAT2, a, b, c, (NODE *)(intptr_t)paircnt);
 	paircnt++;
 	x->ntype = NSTAT;
 	return (x);
