@@ -140,6 +140,7 @@ COMMON_SUBDIRS=	\
 	emul64ioctl	\
 	enhance		\
 	env		\
+	eqn		\
 	etdump		\
 	expand		\
 	expr		\
@@ -396,6 +397,7 @@ COMMON_SUBDIRS=	\
 	tabs		\
 	tail		\
 	tar		\
+	tbl		\
 	tcopy		\
 	tcpd		\
 	th_tools	\
@@ -406,6 +408,7 @@ COMMON_SUBDIRS=	\
 	tput		\
 	tr		\
 	trapstat	\
+	troff		\
 	true		\
 	truss		\
 	tty		\
@@ -472,13 +475,10 @@ $(ENABLE_JAVA)COMMON_SUBDIRS += $(JAVA_SUBDIRS)
 #
 # cpc - not ported (nor libcpc)
 # csh - not 64bit clean
-# eqn - not 64bit clean
 # gss - not 64bit clean
 # isns - not 64bit clean
 # luxadm - super confused about platforms, and probably needs libs
 # sh - not 64bit clean
-# tbl - not 64bit clean
-# troff - not 64bit clean
 # tsol - not ported (or 64bit clean)
 # vi - not 64bit clean / not ported
 $(NOT_AARCH64_BLD)COMMON_SUBDIRS +=	\
@@ -486,15 +486,12 @@ $(NOT_AARCH64_BLD)COMMON_SUBDIRS +=	\
 	bnu		\
 	cpc		\
 	csh		\
-	eqn		\
 	gss		\
 	isns		\
 	latencytop	\
 	luxadm		\
 	powertop	\
 	sh		\
-	tbl		\
-	troff		\
 	tsol		\
 	vi		\
 
