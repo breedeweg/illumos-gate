@@ -751,7 +751,7 @@ dprintf("j = %d, cs = %o, ce = %o\n", j, cs, ce);
 			} /* end nextstate */
 			if (notin(state, n, &prev)) {
 				if (n >= NSTATES - 1) {
-		printf("cgotofn: notin; state = %d, n = %d\n", state, n, NULL);
+		printf("cgotofn: notin; state = %p, n = %d\n", (void *)state, n);
 					overflo();
 				}
 				state[++n] = add(setcnt);
