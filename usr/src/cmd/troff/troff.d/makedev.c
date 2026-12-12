@@ -86,6 +86,10 @@
 */
 
 #include	"stdio.h"
+#include	<stdlib.h>
+#include	<string.h>
+#include	<unistd.h>
+#include	<fcntl.h>
 #include	"dev.h"
 
 #define	BYTEMASK	0377
@@ -93,6 +97,9 @@
 
 struct	dev	dev;
 struct	Font	font;
+
+int	dofont();
+int	getlig();
 
 #define	NSIZE	100	/* maximum number of sizes */
 short	size[NSIZE];

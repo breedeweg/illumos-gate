@@ -687,13 +687,12 @@ int	x;
 {
 	char	*i, *k;
 	int	j;
-	char	*sbrk();
 
 	if ((i = sbrk(x)) == (char *) -1) {
 		errprint(gettext("Core limit reached"));
 		edone(0100);
 	}
-	if (j = (unsigned)i % sizeof(int)) {	/*check alignment for 3B*/
+	if (j = (uintptr_t)i % sizeof(int)) {	/*check alignment for 3B*/
 		j = sizeof(int) - j;		/*only init calls should need this*/
 		if ((k = sbrk(j)) == (char *) -1) {
 			errprint("Core limit reached");

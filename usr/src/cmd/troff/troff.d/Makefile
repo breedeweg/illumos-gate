@@ -45,7 +45,6 @@ TXTS =		README maketables troff.sh
 
 CPPFLAGS =	-DUSG -DINCORE -I. -I.. $(CPPFLAGS.master)
 
-CERRWARN +=	-_gcc=-Wno-implicit-function-declaration
 CERRWARN +=	-_gcc=-Wno-unused-variable
 CERRWARN +=	-_gcc=-Wno-parentheses
 CERRWARN +=	$(CNOWARN_UNINIT)

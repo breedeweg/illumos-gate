@@ -39,6 +39,7 @@
 
 #include	<stdio.h>
 #include	<math.h>
+#include "ta_proto.h"
 #define	PI	3.141592654
 #define	hmot(n)		hpos += n
 #define	hgoto(n)	hpos = n

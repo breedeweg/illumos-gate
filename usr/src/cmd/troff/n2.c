@@ -379,7 +379,7 @@ casepi()
 	close(0);
 	dup(id[0]);
 	close(id[1]);
-	execl(nextf, nextf, 0);
+	execl(nextf, nextf, (char *)NULL);
 	errprint(gettext("Cannot exec %s"), nextf);
 	exit(-4);
 

@@ -39,6 +39,18 @@
 
 /* starting values for typesetting parameters: */
 
+/* LP64: declare libc instead of relying on implicit int declarations */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <stdio.h>
+#include <wchar.h>
+
 #define	PS	10	/* default point size */
 #define	FT	1	/* default font position */
 #define ULFONT	2	/* default underline font */
@@ -325,7 +337,7 @@ typedef unsigned int filep;	/* this is good for 32 bit machines */
 #define	ENV_BLK		((NEV * sizeof(env) / sizeof(tchar) + BLK-1) / BLK)
 				/* rounded up to even BLK */
 
-typedef	long	tchar;
+typedef	int	tchar;	/* 32 bits, as on ILP32 where tchar was long */
 
 extern	tchar	getch(), getch0();
 extern	tchar	rbf(), rbf0();
@@ -588,3 +600,5 @@ extern struct env {
 	tchar	_line[LNSIZE];
 	tchar	_word[WDSIZE];
 } env;
+
+#include "proto.h"
