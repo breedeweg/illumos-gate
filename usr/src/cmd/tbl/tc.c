@@ -82,7 +82,9 @@ return;
 }
 
 int
-point(int s)
+point(char *s)
 {
-return(s>= 128 || s<0);
+intptr_t v = (intptr_t)s;
+
+return(v >= 128 || v < 0);
 }

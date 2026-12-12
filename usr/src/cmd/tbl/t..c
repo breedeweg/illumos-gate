@@ -89,3 +89,4 @@ extern FILE *tabin, *tabout;
 # define THRU 3
 # define TOP 1
 # define BOT 2
+# include "proto.h"

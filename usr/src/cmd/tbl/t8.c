@@ -52,11 +52,11 @@ for(c=0; c<ncol; c++)
 		for(ip=nl; ip<nlin; ip=next(ip))
 			if (!vspen(s=table[ip][c].col)) break;
 		if (s>(char *)0 && s<(char *)128)
-		fprintf(tabout, ".ne \\n(%c|u+\\n(.Vu\n",s);
+		fprintf(tabout, ".ne \\n(%c|u+\\n(.Vu\n",(int)(intptr_t)s);
 		continue;
 		}
 	if (point(s)) continue;
-	fprintf(tabout, ".ne \\n(%c|u+\\n(.Vu\n",s);
+	fprintf(tabout, ".ne \\n(%c|u+\\n(.Vu\n",(int)(intptr_t)s);
 	watchout=1;
 	}
 if (linestop[nl])
@@ -95,13 +95,14 @@ for(c=0; c<ncol; c++)
 	{
 	s = table[nl][c].col;
 	if (s==0) continue;
-	chfont |= (int)(font[stynum[nl]][c]);
+	/* font[][] is an array, never NULL: the old (int) cast was always non-zero */
+	chfont = 1;
 	if (point(s) ) continue;
 	lf=prev(nl);
 	if (lf>=0 && vspen(table[lf][c].col))
-		fprintf(tabout, ".if (\\n(%c|+\\n(^%c-1v)>\\n(#- .nr #- +(\\n(%c|+\\n(^%c-\\n(#--1v)\n",s,'a'+c,s,'a'+c);
+		fprintf(tabout, ".if (\\n(%c|+\\n(^%c-1v)>\\n(#- .nr #- +(\\n(%c|+\\n(^%c-\\n(#--1v)\n",(int)(intptr_t)s,'a'+c,(int)(intptr_t)s,'a'+c);
 	else
-		fprintf(tabout, ".if (\\n(%c|+\\n(#^-1v)>\\n(#- .nr #- +(\\n(%c|+\\n(#^-\\n(#--1v)\n",s,s);
+		fprintf(tabout, ".if (\\n(%c|+\\n(#^-1v)>\\n(#- .nr #- +(\\n(%c|+\\n(#^-\\n(#--1v)\n",(int)(intptr_t)s,(int)(intptr_t)s);
 	}
 if (allflg && once>0 )
 	fullwide(i,'-');
@@ -287,8 +288,8 @@ fprintf(tabout, ".mk ##\n"); /* rmember current vertical position */
 fprintf(tabout, ".nr %d \\n(##\n", S1); /* bottom position */
 for(c=0; c<ncol; c++)
 	{
-	s = (int)table[lin][c].col;
-	if (point(s)) continue;
+	if (point(table[lin][c].col)) continue;
+	s = (int)(intptr_t)table[lin][c].col;
 	if (s==0) continue;
 	fprintf(tabout, ".sp |\\n(##u-1v\n");
 	fprintf(tabout, ".nr %d ", SIND);

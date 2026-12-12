@@ -37,7 +37,6 @@ OBJS =		$(SRCS:%.c=%.o)
 POFILES=        $(OBJS:%.o=%.po)
 POFILE=         tbl.po
 
-CERRWARN	+= -_gcc=-Wno-implicit-function-declaration
 CERRWARN	+= -_gcc=-Wno-parentheses
 CERRWARN	+= $(CNOWARN_UNINIT)
 CERRWARN	+= -_gcc=-Wno-char-subscripts

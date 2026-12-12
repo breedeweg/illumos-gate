@@ -75,7 +75,7 @@ for (nlin=nslin=0; gets1(cstore, MAXSTR); nlin++)
 		if (match(cstore, "T{")) /* text follows */
 			/* get_text was originally gettext and was renamed */
 			table[nlin][icol].col =
-				(char *)get_text(cstore, nlin, icol,
+				(char *)(intptr_t)get_text(cstore, nlin, icol,
 					font[stynum[nlin]][icol],
 					csize[stynum[nlin]][icol]);
 		else

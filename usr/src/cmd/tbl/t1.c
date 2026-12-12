@@ -46,7 +46,6 @@ int
 main(int argc, char **argv)
 {
 # ifdef unix
-void badsig();
 # endif
 	(void) setlocale(LC_ALL, "");
 #if !defined(TEXT_DOMAIN)
@@ -144,7 +143,7 @@ swapin(void)
 
 # ifdef unix
 void
-badsig(void)
+badsig(int sig)
 {
 signal(SIGPIPE, SIG_IGN);
  exit(0);

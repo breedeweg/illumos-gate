@@ -54,7 +54,7 @@ for(icol=0; icol <ncol; icol++)
 					if (doubled[icol]==0)
 						fprintf(tabout, ".nr %d 0\n.nr %d 0\n",S1,S2);
 					doubled[icol]=1;
-					fprintf(tabout, ".if \\n(%c->\\n(%d .nr %d \\n(%c-\n",s,S2,S2,s);
+					fprintf(tabout, ".if \\n(%c->\\n(%d .nr %d \\n(%c-\n",(int)(intptr_t)s,S2,S2,(int)(intptr_t)s);
 					}
 				/* FALLTHROUGH */
 			case 'n':
@@ -215,7 +215,7 @@ if (point(s))
 	fprintf(tabout, "%c",F1);
 	}
 else
-	fprintf(tabout, "\\n(%c-", s);
+	fprintf(tabout, "\\n(%c-", (int)(intptr_t)s);
 }
 
 int
