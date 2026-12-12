@@ -12,6 +12,15 @@
  * specifies the terms and conditions for redistribution.
  */
 
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <assert.h>
 
@@ -51,7 +60,8 @@ whash(FILE *ft, FILE *fa, FILE *fb, int nhash, int iflong,
 				hpt[++hash] = lp;
 				hfreq[hash] = 0;
 			}
-			hpt[hash] = lp += iflong ? sizeof (long) : sizeof (int);
+			/* putl() and putw() both write an int-sized word */
+			hpt[hash] = lp += sizeof (int);
 			opoint = -1;
 			ct = 0;
 		}
@@ -60,7 +70,7 @@ whash(FILE *ft, FILE *fa, FILE *fb, int nhash, int iflong,
 				putl(opoint = point, fb);
 			else
 				putw((int)(opoint = point), fb);
-			lp += iflong ? sizeof (long) : sizeof (int);
+			lp += sizeof (int);
 			ct++;
 		}
 	}

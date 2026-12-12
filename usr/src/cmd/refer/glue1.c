@@ -12,6 +12,15 @@
  * specifies the terms and conditions for redistribution.
  */
 
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
 #include <stdio.h>
 
 #define	unopen(fil) {if (fil != NULL) {fclose(fil); fil = NULL; }}
@@ -102,8 +111,8 @@ huntmain(int argc, char *argv[])
 			argc--;
 			argv++;
 			soutput = argv[1];
-			if ((int)argv[2] < 16000) {
-				soutlen = (int)argv[2];
+			if ((intptr_t)argv[2] < 16000) {
+				soutlen = (int)(intptr_t)argv[2];
 				argc--;
 				argv++;
 			}
@@ -112,8 +121,8 @@ huntmain(int argc, char *argv[])
 			argc--;
 			argv++;
 			tagout = argv[1];
-			if ((int)argv[2] < 16000) {
-				taglen = (int)argv[2];
+			if ((intptr_t)argv[2] < 16000) {
+				taglen = (int)(intptr_t)argv[2];
 				argc--;
 				argv++;
 			}
@@ -162,10 +171,10 @@ huntmain(int argc, char *argv[])
 			fread(&iflong, sizeof (iflong), 1, fa);
 			if (nhash > maxhash) {
 				if (hpt)
-					free(hpt, maxhash, sizeof (*hpt));
+					free(hpt);
 				hpt = 0;
 				if (hfreq)
-					free(hfreq, maxhash, sizeof (*hfreq));
+					free(hfreq);
 				hfreq = 0;
 				maxhash = nhash;
 #if D1

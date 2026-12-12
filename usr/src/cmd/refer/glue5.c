@@ -12,6 +12,15 @@
  * specifies the terms and conditions for redistribution.
  */
 
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <ctype.h>
 /*
@@ -76,12 +85,12 @@ fgrep(int argc, char **argv)
 				rflag++;
 				break;
 			case 'n': /* number of answers needed */
-				need = (int)xargv[1];
+				need = (int)(intptr_t)xargv[1];
 				xargv++; xargc--;
 				break;
 			case 'i':
 				instr = xargv[1];
-				inct = (int)xargv[2]+2;
+				inct = (int)(intptr_t)xargv[2]+2;
 #if D2
 fprintf(stderr, "inct %d xargv.2. %o %d\n", inct, xargv[2], xargv[2]);
 #endif

@@ -12,10 +12,26 @@
  * specifies the terms and conditions for redistribution.
  */
 
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <locale.h>
 
 extern void err();
+
+/* getl() returns long: call getw() through the same type */
+static long
+getw_long(FILE *fp)
+{
+	return (getw(fp));
+}
 
 int
 recopy(FILE *ft, FILE *fb, FILE *fa, int nhash)
@@ -25,7 +41,7 @@ recopy(FILE *ft, FILE *fb, FILE *fa, int nhash)
 	long getl();
 	int getw();
 	int *hpt_s;
-	int (*getfun)();
+	long (*getfun)();
 	long *hpt_l;
 	long k, lp;
 	if (fa == NULL) {
@@ -45,9 +61,9 @@ recopy(FILE *ft, FILE *fb, FILE *fa, int nhash)
 		fprintf(stderr, gettext("Changing hash value to old %d\n"), n);
 	fclose(fa);
 	if (iflong)
-		getfun = (int(*)())getl;
+		getfun = getl;
 	else
-		getfun = getw;
+		getfun = getw_long;
 	for (i = 0; i < n; i++) {
 		if (iflong)
 			lp = hpt_l[i];

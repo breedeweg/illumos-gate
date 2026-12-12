@@ -12,6 +12,15 @@
  * specifies the terms and conditions for redistribution.
  */
 
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
 #include "refer..c"
 
 static int *coord = 0;
@@ -276,8 +285,8 @@ doquery(long *hpt, int nhash, FILE *fb, int nitem,
 	fprintf(stderr, " returning with %d\n", nf);
 #endif
 	if (colevel) {
-		free(prevdrop, lmaster, iflong ? sizeof (long): sizeof (int));
-		free(prevcoord, lmaster, sizeof (lmaster));
+		free(prevdrop.a);
+		free(prevcoord);
 	}
 #if D3
 	for (g = 0; g < nf; g++)

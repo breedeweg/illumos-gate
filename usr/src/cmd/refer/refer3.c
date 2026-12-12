@@ -12,6 +12,15 @@
  * specifies the terms and conditions for redistribution.
  */
 
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
 #include "refer..c"
 #define	move(x, y) close(y); dup(x); close(x);
 
@@ -34,7 +43,7 @@ corout(char *in, char *out, char *rprog, char *arg, int outlen)
 		close(fr2);
 		move(fr1, 0);
 		move(fw2, 1);
-		execl(rprog, "deliv", arg, 0);
+		execl(rprog, "deliv", arg, (char *)NULL);
 		err("Can't run %s", rprog);
 	}
 	close(fw2);

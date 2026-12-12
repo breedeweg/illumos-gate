@@ -12,6 +12,15 @@
  * specifies the terms and conditions for redistribution.
  */
 
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <assert.h>
 #include <string.h>
@@ -108,10 +117,10 @@ baddrop(unsigned *mptr, int nf, FILE *fc, int nitem,
 		ar[na++] = "fgrep";
 		ar[na++] = "-r";
 		ar[na++] = "-n";
-		ar[na++] = (char *)need;
+		ar[na++] = (char *)(intptr_t)need;
 		ar[na++] = "-i";
 		ar[na++] = output;
-		ar[na++] = (char *)len;
+		ar[na++] = (char *)(intptr_t)len;
 		for (j = 0; j < nitem; j++)
 			ar[na++] = qitem[j];
 #ifdef D1

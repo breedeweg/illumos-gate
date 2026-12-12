@@ -14,6 +14,17 @@
  */
 
 
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
+extern void err();
+extern int fgrep(int, char **);
 #include <stdio.h>
 #include <ctype.h>
 

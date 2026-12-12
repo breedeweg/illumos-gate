@@ -12,6 +12,15 @@
  * specifies the terms and conditions for redistribution.
  */
 
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
 #include <locale.h>
 #include <stdio.h>
 #include <assert.h>
@@ -29,7 +38,6 @@ int reached = 0;
 int iflong = 0;
 int prfreqs = 0;
 char usedir[100];
-char *calloc();
 char *todir();
 char gfile[50];
 static int full = 1000;
@@ -101,8 +109,8 @@ main(int argc, char *argv[])
 			argc--;
 			argv++;
 			soutput = argv[1];
-			if ((int)argv[2] < 16000) {
-				soutlen = (int)argv[2];
+			if ((intptr_t)argv[2] < 16000) {
+				soutlen = (int)(intptr_t)argv[2];
 				argc--;
 				argv++;
 			}

@@ -12,6 +12,15 @@
  * specifies the terms and conditions for redistribution.
  */
 
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
 #include <locale.h>
 #include <stdio.h>
 #include <signal.h>
@@ -126,7 +135,7 @@ sortbib(FILE *fp, FILE *tfp, int i)
 				exit(1);
 			}
 			if (recno++) {			/* info for sorting */
-				fprintf(tfp, "%d %d %d : %s %s %s %s\n",
+				fprintf(tfp, "%d %ld %d : %s %s %s %s\n",
 				    i, lastoffset, length,
 				    fld[0], fld[1], fld[2], fld[3]);
 				if (ferror(tfp)) {
@@ -151,7 +160,7 @@ sortbib(FILE *fp, FILE *tfp, int i)
 		exit(1);
 	}
 	if (line[0] != '\n') {		/* ignore null line just before EOF */
-		fprintf(tfp, "%d %d %d : %s %s %s %s\n",
+		fprintf(tfp, "%d %ld %d : %s %s %s %s\n",
 		    i, lastoffset, length, fld[0], fld[1], fld[2], fld[3]);
 		if (ferror(tfp)) {
 			(void) unlink(tempfile);
@@ -178,7 +187,7 @@ deliver(FILE *fp[], FILE *tfp)
 	tfp = fopen(tempfile, "r");
 	while (fgets(str, sizeof (str), tfp)) {
 		/* get file pointer, record offset, and length */
-		if (sscanf(str, "%d %d %d :", &i, &offset, &length) != 3)
+		if (sscanf(str, "%d %ld %d :", &i, &offset, &length) != 3)
 			error(gettext("sortbib: sorting error"));
 		/* seek to proper disk location in proper file */
 		if (fseek(fp[i], offset, 0) == -1) {

@@ -12,6 +12,15 @@
  * specifies the terms and conditions for redistribution.
  */
 
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
 #include "refer..c"
 #include <string.h>
 #define	move(x, y) close(y); dup(x); close(x);
@@ -51,7 +60,7 @@ corout(char *in, char *out, char *rprog, char *arg, int outlen)
 		move(fw2, 1);
 		if (rprog[0] != '/')
 			chdir("/usr/lib/refer");
-		execl(rprog, "deliv", arg, 0);
+		execl(rprog, "deliv", arg, (char *)NULL);
 		err(gettext("Can't run %s"), rprog);
 	}
 	close(fw2);
@@ -81,12 +90,12 @@ callhunt(char *in, char *out, char *arg, int outlen)
 	argv[2] = in;
 	argv[3] = "-t";
 	argv[4] = out;
-	argv[5] = (char *)outlen;
+	argv[5] = (char *)(intptr_t)outlen;
 	argv[6] = "-T";
 	argv[7] = "-F1";
 	argv[8] = "-o";
 	argv[9] = one;
-	argv[10] = (char *)onelen;
+	argv[10] = (char *)(intptr_t)onelen;
 	argv[11] = abuff;
 	strcpy(abuff, arg);
 	if (strlen(abuff) > ALEN)

@@ -12,6 +12,16 @@
  * specifies the terms and conditions for redistribution.
  */
 
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
+extern int getargs(char *, char *[]);
 #include <stdio.h>
 #include <assert.h>
 #define	LINESIZ 1250

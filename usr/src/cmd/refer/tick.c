@@ -13,6 +13,15 @@
  */
 
 /* time programs */
+/* LP64: declare libc, so pointer results aren't truncated to an implicit int */
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <libintl.h>
+#include <time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <sys/types.h>
 
@@ -27,19 +36,19 @@ static long start, user, systm;
 void
 tick(void)
 {
-	struct tbuffer tx;
+	struct tms tx;
 	time_t tp;
 	times(&tx);
 	time(&tp);
-	user =  tx.proc_user_time;
-	systm = tx.proc_system_time;
+	user =  tx.tms_utime;
+	systm = tx.tms_stime;
 	start = tp;
 }
 
 void
 tock(void)
 {
-	struct tbuffer tx;
+	struct tms tx;
 	time_t tp;
 	float lap, use, sys;
 	if (start == 0)
@@ -47,8 +56,8 @@ tock(void)
 	times(&tx);
 	time(&tp);
 	lap = (tp - start)/60.;
-	use = (tx.proc_user_time - user)/60.;
-	sys = (tx.proc_system_time - systm)/60.;
+	use = (tx.tms_utime - user)/60.;
+	sys = (tx.tms_stime - systm)/60.;
 	printf("Elapsed %.2f CPU %.2f (user %.2f, sys %.2f)\n",
 	    lap, use+sys, use, sys);
 }
