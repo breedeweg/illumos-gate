@@ -317,6 +317,7 @@ COMMON_SUBDIRS=	\
 	projects	\
 	prstat		\
 	prtconf		\
+	prtdiag		\
 	prtvtoc		\
 	ps		\
 	psradm		\
@@ -475,7 +476,6 @@ $(ENABLE_JAVA)COMMON_SUBDIRS += $(JAVA_SUBDIRS)
 # gss - not 64bit clean
 # isns - not 64bit clean
 # luxadm - super confused about platforms, and probably needs libs
-# prtdiag - not ported
 # sh - not 64bit clean
 # tbl - not 64bit clean
 # troff - not 64bit clean
@@ -492,7 +492,6 @@ $(NOT_AARCH64_BLD)COMMON_SUBDIRS +=	\
 	latencytop	\
 	luxadm		\
 	powertop	\
-	prtdiag		\
 	sh		\
 	tbl		\
 	troff		\

@@ -1402,6 +1402,7 @@ hardlink path=usr/sbin/ports target=./devfsadm
 hardlink path=usr/sbin/poweroff target=./halt
 $(not_aarch64)file path=usr/sbin/praudit mode=0555
 file path=usr/sbin/prtconf group=sys mode=2555
+$(aarch64_ONLY)file path=usr/sbin/prtdiag group=sys mode=2755
 $(i386_ONLY)file path=usr/sbin/prtdiag group=sys mode=2755
 file path=usr/sbin/prtvtoc group=sys mode=0555
 file path=usr/sbin/psradm group=sys mode=0555
