@@ -136,7 +136,7 @@ dir  path=usr/include/fm
 #
 file path=usr/include/fm/diagcode.h
 file path=usr/include/fm/fmd_adm.h
-$(not_aarch64)file path=usr/include/fm/fmd_agent.h
+file path=usr/include/fm/fmd_agent.h
 file path=usr/include/fm/fmd_api.h
 file path=usr/include/fm/fmd_fmri.h
 file path=usr/include/fm/fmd_log.h
@@ -280,8 +280,8 @@ dir  path=usr/lib/fm/fmd/plugins variant.opensolaris.zone=__NODEFAULT
 #	  software-diagnosis and software-response
 #	  are common to both contexts
 #
-$(not_aarch64)file path=usr/lib/fm/fmd/plugins/cpumem-retire.conf
-$(not_aarch64)file path=usr/lib/fm/fmd/plugins/cpumem-retire.so mode=0555
+file path=usr/lib/fm/fmd/plugins/cpumem-retire.conf
+file path=usr/lib/fm/fmd/plugins/cpumem-retire.so mode=0555
 file path=usr/lib/fm/fmd/plugins/disk-lights.conf
 file path=usr/lib/fm/fmd/plugins/disk-lights.so mode=0555
 file path=usr/lib/fm/fmd/plugins/disk-monitor.conf
@@ -366,7 +366,7 @@ file path=usr/lib/fm/fmd/schemes/hc.so mode=0555 \
     variant.opensolaris.zone=__NODEFAULT
 file path=usr/lib/fm/fmd/schemes/legacy-hc.so mode=0555 \
     variant.opensolaris.zone=__NODEFAULT
-$(not_aarch64)file path=usr/lib/fm/fmd/schemes/mem.so mode=0555 \
+file path=usr/lib/fm/fmd/schemes/mem.so mode=0555 \
     variant.opensolaris.zone=__NODEFAULT
 file path=usr/lib/fm/fmd/schemes/mod.so mode=0555 \
     variant.opensolaris.zone=__NODEFAULT
@@ -399,10 +399,9 @@ file path=usr/lib/fm/libdiskstatus.so.1 variant.opensolaris.zone=__NODEFAULT
 link path=usr/lib/fm/libfmd_adm.so target=libfmd_adm.so.1 \
     variant.opensolaris.zone=__NODEFAULT
 file path=usr/lib/fm/libfmd_adm.so.1 variant.opensolaris.zone=__NODEFAULT
-$(not_aarch64)link path=usr/lib/fm/libfmd_agent.so target=libfmd_agent.so.1 \
+link path=usr/lib/fm/libfmd_agent.so target=libfmd_agent.so.1 \
     variant.opensolaris.zone=__NODEFAULT
-$(not_aarch64)file path=usr/lib/fm/libfmd_agent.so.1 \
-    variant.opensolaris.zone=__NODEFAULT
+file path=usr/lib/fm/libfmd_agent.so.1 variant.opensolaris.zone=__NODEFAULT
 link path=usr/lib/fm/libfmd_log.so target=libfmd_log.so.1 \
     variant.opensolaris.zone=__NODEFAULT
 file path=usr/lib/fm/libfmd_log.so.1 variant.opensolaris.zone=__NODEFAULT
