@@ -74,15 +74,10 @@ SUBDIRS +=		\
 # libmvec -- not built because AArch64 has a special libm right now
 # libresolv -- libresolv.so.1 for binary compat, not needed
 # libm1 -- not built because AArch64 has a special libm right now
-#
-# libcpc -- not ported
-# libpctx -- part of cpc
 $(NOT_AARCH64_BLD)SUBDIRS += \
 	abi \
 	c_synonyms	\
-	libcpc		\
 	libmvec		\
-	libpctx		\
 	libresolv	\
 	libm1
 
@@ -119,6 +114,7 @@ SUBDIRS +=				\
 	libcmdutils	\
 	libcommputil	\
 	libcontract	\
+	libcpc		\
 	libcrypt	\
 	libcryptoutil	\
 	libctf		\
@@ -195,6 +191,7 @@ SUBDIRS +=				\
 	libpam		\
 	libpcidb	\
 	libpcsc		\
+	libpctx		\
 	libpicl		\
 	libpicltree	\
 	libpkg		\
@@ -403,6 +400,7 @@ HDRSUBDIRS=		\
 	libcmdutils	\
 	libcommputil	\
 	libcontract	\
+	libcpc		\
 	libcryptoutil	\
 	libctf		\
 	libcurses	\
@@ -460,6 +458,7 @@ HDRSUBDIRS=		\
 	libpam		\
 	libpcidb	\
 	libpcsc		\
+	libpctx		\
 	libpicl		\
 	libpicltree	\
 	libpool		\
@@ -540,10 +539,6 @@ sparc_HDRSUBDIRS=	\
 $(ENABLE_JAVA)HDRSUBDIRS +=	\
 	libdtrace_jni		\
 	libzfs_jni
-
-$(NOT_AARCH64_BLD)HDRSUBDIRS +=		\
-	libcpc				\
-	libpctx
 
 all :=		TARGET= all
 check :=	TARGET= check

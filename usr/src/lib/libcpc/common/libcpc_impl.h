@@ -182,6 +182,14 @@ extern cpc_set_t *__cpc_eventtoset(cpc_t *cpc, cpc_event_t *event, int flags);
 #define	CPC_TICKREG_NAME	"tsc"
 #endif /* __i386 || __amd64 */
 
+#if defined(__aarch64__)
+/*
+ * The tick column is the generic timer's count that the kernel samples with
+ * the counters: CNTVCT_EL0, or CNTPCT_EL0 when the kernel was entered at EL2.
+ */
+#define	CPC_TICKREG_NAME	"cntct"
+#endif /* __aarch64__ */
+
 #if defined(__sparc)
 
 /*
