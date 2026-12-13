@@ -2051,7 +2051,7 @@ remove_scn_entry(
 	lc.data[2].ui = 0;
 	ec = cache_lookup(&lc, &uid, cb_update_scn_bitmap);
 	if (ec == 0 && uid != 0) {
-		(void) queue_msg_set(scn_q, SCN_REMOVE, (void *)uid);
+		(void) queue_msg_set(scn_q, SCN_REMOVE, (void *)(uintptr_t)uid);
 	}
 
 	return (ec);
@@ -2073,7 +2073,7 @@ remove_scn_portal(
 	uint32_t uid
 )
 {
-	(void) queue_msg_set(scn_q, SCN_REMOVE_P, (void *)uid);
+	(void) queue_msg_set(scn_q, SCN_REMOVE_P, (void *)(uintptr_t)uid);
 
 	return (0);
 }
@@ -2108,10 +2108,10 @@ scn_proc(
 			(void) scn_list_add((scn_registry_t *)msg->data);
 			break;
 		case SCN_REMOVE:
-			(void) scn_list_remove((uint32_t)msg->data);
+			(void) scn_list_remove((uint32_t)(uintptr_t)msg->data);
 			break;
 		case SCN_REMOVE_P:
-			(void) scn_remove_portal((uint32_t)msg->data);
+			(void) scn_remove_portal((uint32_t)(uintptr_t)msg->data);
 			break;
 		case SCN_SET:
 			raw = (scn_raw_t *)msg->data;

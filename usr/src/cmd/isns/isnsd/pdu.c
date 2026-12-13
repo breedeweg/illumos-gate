@@ -456,7 +456,7 @@ pdu_add_tlv(
 			} else if (attr_len == 4) {
 				if (pflag == 0) {
 					*(uint32_t *)attr_tlv->attr_value =
-					    htonl((uint32_t)attr_data);
+					    htonl((uint32_t)(uintptr_t)attr_data);
 				} else {
 					*(uint32_t *)attr_tlv->attr_value =
 					    *(uint32_t *)attr_data;

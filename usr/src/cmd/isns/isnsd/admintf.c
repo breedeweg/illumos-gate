@@ -1452,7 +1452,7 @@ get_serverconfig_op(
 	    return (ERR_XML_NEWCHILD_FAILED);
 	}
 
-	(void) sprintf(numbuf, "%llu", esi_threshold);
+	(void) sprintf(numbuf, "%llu", (u_longlong_t)esi_threshold);
 	if (xmlNewChild(n_obj, NULL, (xmlChar *)ESIRETRYTHRESHOLD,
 	    (xmlChar *)numbuf) == NULL) {
 	    return (ERR_XML_NEWCHILD_FAILED);

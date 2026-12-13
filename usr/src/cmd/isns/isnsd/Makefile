@@ -44,6 +44,9 @@ POFILES	= $(COBJS:%.o=%.po)
 include ../../Makefile.cmd
 include ../../Makefile.ctf
 
+# the USDT provider is linked into a 64-bit program on aarch64, as for mountd
+$(AARCH64_BLD)COMPILE.d = $(COMPILE64.d)
+
 CTF_MODE = link
 
 DATA_STORE	= xml
@@ -62,7 +65,6 @@ CPPFLAGS	+= -D_POSIX_PTHREAD_SEMANTICS
 CERRWARN += -_gcc=-Wno-char-subscripts
 CERRWARN += -_gcc=-Wno-ignored-qualifiers
 CERRWARN += $(CNOWARN_UNINIT)
-CERRWARN += -_gcc=-Wno-implicit-function-declaration
 
 # not linted
 SMATCH=off

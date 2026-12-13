@@ -1347,7 +1347,7 @@ esi_monitor(
 		    sizeof (in6_addr_t), (void *)p->ip6, 0) == 0 &&
 		    pdu_add_tlv(&pdu, &pl, &sz,
 		    ISNS_PORTAL_PORT_ATTR_ID,
-		    4, (void *)p->port, 0) == 0) {
+		    4, (void *)(uintptr_t)p->port, 0) == 0) {
 			/* connect once */
 			so = connect_to(p->sz, p->ip4, p->ip6, p->esip);
 			if (so != -1) {
@@ -1362,7 +1362,7 @@ esi_monitor(
 				isnslog(LOG_DEBUG, "esi_monitor",
 				    "ESI ping failed.");
 				(void) queue_msg_set(sys_q, DEAD_PORTAL,
-				    (void *)p->ref);
+				    (void *)(uintptr_t)p->ref);
 			} else {
 				goto mon_done;
 			}

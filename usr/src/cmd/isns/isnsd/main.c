@@ -443,7 +443,7 @@ main(
 				reg_expiring(msg->data);
 				break;
 			case DEAD_PORTAL:
-				portal_dies((uint32_t)msg->data);
+				portal_dies((uint32_t)(uintptr_t)msg->data);
 				break;
 			case SERVER_EXIT:
 				/* graceful exit. */

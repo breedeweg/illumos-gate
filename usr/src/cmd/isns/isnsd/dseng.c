@@ -108,7 +108,7 @@ load_data(
 			}
 			if (ec == 0) {
 				ec = buff_child_obj(ptype, type,
-				    (void *)uid, child);
+				    (void *)(uintptr_t)uid, child);
 			}
 			if (ec == 0 && scn_bitmap != NULL) {
 				/* register scn */
