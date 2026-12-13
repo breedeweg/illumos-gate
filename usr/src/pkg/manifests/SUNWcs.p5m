@@ -809,8 +809,8 @@ dir  path=usr/kernel/fs group=sys
 dir  path=usr/kernel/fs/$(ARCH64) group=sys
 file path=usr/kernel/fs/$(ARCH64)/fdfs group=sys mode=0755
 file path=usr/kernel/fs/$(ARCH64)/pcfs group=sys mode=0755
-$(not_aarch64)dir path=usr/kernel/pcbe group=sys
-$(not_aarch64)dir path=usr/kernel/pcbe/$(ARCH64) group=sys
+dir  path=usr/kernel/pcbe group=sys
+dir  path=usr/kernel/pcbe/$(ARCH64) group=sys
 dir  path=usr/kernel/sched group=sys
 dir  path=usr/kernel/sched/$(ARCH64) group=sys
 file path=usr/kernel/sched/$(ARCH64)/FX group=sys mode=0755

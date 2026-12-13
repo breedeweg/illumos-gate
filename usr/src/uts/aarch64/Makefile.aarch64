@@ -667,6 +667,7 @@ GENUNIX_KMODS	+= genunix
 #
 #	Performance Counter BackEnd modules (/usr/kernel/pcbe)
 #
+PCBE_KMODS	+= arm_pcbe
 
 #
 #	MAC-Type Plugin Modules (/kernel/mac)

@@ -226,3 +226,8 @@ MODSTUB_OBJ +=		\
 	modstubs.o
 
 INC_PATH	+= -I$(UTSBASE)/aarch64
+
+#
+#	Performance Counter BackEnd Modules (/usr/kernel/pcbe)
+#
+ARM_PCBE_OBJS = arm_pcbe.o
