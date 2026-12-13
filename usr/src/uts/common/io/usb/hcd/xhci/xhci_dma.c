@@ -351,6 +351,15 @@ xhci_transfer_alloc(xhci_t *xhcip, xhci_endpoint_t *xep, size_t size,
 		 */
 		if (xep->xep_type != USB_EP_ATTR_ISOCH)
 			trbs += xt->xt_buffer.xdb_ncookies;
+	} else if (xep->xep_type == USB_EP_ATTR_BULK) {
+		/*
+		 * A zero-length bulk transfer, such as the zero-length packet
+		 * that ends a transfer that is a multiple of the maximum
+		 * packet size, still needs a Normal TRB without data, and the
+		 * Event Data TRB that every bulk transfer ends with. Without
+		 * them we would allocate no TRBs at all and fail.
+		 */
+		trbs += 2;
 	}
 
 	xt->xt_trbs = kmem_zalloc(sizeof (xhci_trb_t) * trbs, kmflags);
@@ -462,8 +471,30 @@ xhci_transfer_trb_fill_data(xhci_endpoint_t *xep, xhci_transfer_t *xt, int off,
 	uint_t mps, tdsize, flags;
 	int i;
 
-	VERIFY(xt->xt_buffer.xdb_ncookies > 0);
 	VERIFY(xep->xep_pipe != NULL);
+
+	if (xt->xt_buffer.xdb_ncookies == 0) {
+		/*
+		 * A zero-length bulk transfer: one Normal TRB without data,
+		 * chained to the Event Data TRB. See xhci_transfer_alloc().
+		 */
+		VERIFY3U(xep->xep_type, ==, USB_EP_ATTR_BULK);
+		VERIFY(off + 2 <= xt->xt_ntrbs);
+		if (in == B_TRUE) {
+			xt->xt_data_tohost = B_TRUE;
+		}
+		xt->xt_trbs[off].trb_addr = 0;
+		xt->xt_trbs[off].trb_status = LE_32(XHCI_TRB_LEN(0) |
+		    XHCI_TRB_TDREM(0) | XHCI_TRB_INTR(0));
+		xt->xt_trbs[off].trb_flags = LE_32(XHCI_TRB_TYPE_NORMAL |
+		    XHCI_TRB_CHAIN | XHCI_TRB_ENT);
+		xt->xt_trbs[off + 1].trb_addr = LE_64((uintptr_t)xt);
+		xt->xt_trbs[off + 1].trb_status = LE_32(XHCI_TRB_INTR(0));
+		xt->xt_trbs[off + 1].trb_flags = LE_32(XHCI_TRB_TYPE_EVENT |
+		    XHCI_TRB_IOC);
+		return;
+	}
+
 	VERIFY(off + xt->xt_buffer.xdb_ncookies <= xt->xt_ntrbs);
 	mps = xep->xep_pipe->p_ep.wMaxPacketSize;
 
