@@ -44,6 +44,7 @@ typedef struct usba_ph_impl {
 	struct usba_pipe_handle_data	*usba_ph_data;	/* actual pipe handle */
 	dev_info_t			*usba_ph_dip;	/* owner dip */
 	usb_ep_descr_t			usba_ph_ep;	/* save ep descr */
+	usb_ep_xdescr_t			usba_ph_xep;	/* save ep xdescr */
 	usb_pipe_policy_t		usba_ph_policy; /* saved pipe policy */
 	uint_t				usba_ph_flags;
 
@@ -62,6 +63,7 @@ _NOTE(MUTEX_PROTECTS_DATA(usba_ph_impl::usba_ph_mutex, usba_ph_impl))
 _NOTE(DATA_READABLE_WITHOUT_LOCK(usba_ph_impl::usba_ph_data))
 _NOTE(DATA_READABLE_WITHOUT_LOCK(usba_ph_impl::usba_ph_dip))
 _NOTE(DATA_READABLE_WITHOUT_LOCK(usba_ph_impl::usba_ph_ep))
+_NOTE(DATA_READABLE_WITHOUT_LOCK(usba_ph_impl::usba_ph_xep))
 _NOTE(DATA_READABLE_WITHOUT_LOCK(usba_ph_impl::usba_ph_policy))
 
 /* for usba_ph_flags */

@@ -555,6 +555,7 @@ usba_init_pipe_handle(dev_info_t *dip,
 	mutex_enter(&ph_impl->usba_ph_mutex);
 	ph_impl->usba_ph_dip = dip;
 	ph_impl->usba_ph_ep = ph_data->p_ep;
+	ph_impl->usba_ph_xep = ph_data->p_xep;
 	ph_impl->usba_ph_policy = ph_data->p_policy = *pipe_policy;
 	mutex_exit(&ph_impl->usba_ph_mutex);
 
@@ -1723,8 +1724,17 @@ usba_persistent_pipe_open(usba_device_t *usba_device)
 				mutex_exit(&ph_impl->usba_ph_mutex);
 				mutex_exit(&usba_device->usb_mutex);
 
-				rval = usb_pipe_open(ph_impl->usba_ph_dip,
-				    &ph_impl->usba_ph_ep,
+				/*
+				 * Reopen with the extended descriptor, which
+				 * has the SuperSpeed endpoint companion:
+				 * without it usb_pipe_xopen() refuses every
+				 * pipe of a USB 3 device. The default pipe
+				 * (index 0) is reopened the way it was first
+				 * opened, with no descriptor, so that it
+				 * again gets the default pipe's handling.
+				 */
+				rval = usb_pipe_xopen(ph_impl->usba_ph_dip,
+				    (i == 0) ? NULL : &ph_impl->usba_ph_xep,
 				    &ph_impl->usba_ph_policy,
 				    USB_FLAGS_SLEEP | USBA_FLAGS_PRIVILEGED,
 				    &pipe_handle);
