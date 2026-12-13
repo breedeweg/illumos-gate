@@ -614,6 +614,7 @@ kernel/kmdb/amd64/qlc		i386
 kernel/kmdb/aarch64/fcip	aarch64
 kernel/kmdb/aarch64/fcp		aarch64
 kernel/kmdb/aarch64/fctl	aarch64
+kernel/kmdb/aarch64/qlc	aarch64
 usr/include/sys/fibre-channel
 
 #
