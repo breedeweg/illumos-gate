@@ -308,8 +308,8 @@ nvme_snprint_uint128(char *buf, size_t buflen, nvme_uint128_t value,
 	 * truncate the results according to the requested decimal scaling. For
 	 * positive decimal scaling we print the remainder padded with 0.
 	 */
-	return (snprintf(buf, buflen, "%.*s%0.*"PRId64,
-	    strlen(p) + scale_tens, p,
+	return (snprintf(buf, buflen, "%.*s%.*"PRId64,
+	    (int)(strlen(p) + scale_tens), p,
 	    scale_tens > 0 ? scale_tens : 0, rem));
 }
 

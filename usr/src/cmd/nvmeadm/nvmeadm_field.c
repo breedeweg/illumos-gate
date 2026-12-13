@@ -441,8 +441,8 @@ nvmeadm_field_bit_extract(const nvmeadm_field_bit_t *bit, uint64_t fval,
 		}
 		break;
 	case NVMEADM_FT_PERCENT:
-		(void) snprintf(ofarg->fo_hval, sizeof (ofarg->fo_hval), "%u%%",
-		    bval);
+		(void) snprintf(ofarg->fo_hval, sizeof (ofarg->fo_hval),
+		    "%llu%%", (u_longlong_t)bval);
 		break;
 	case NVMEADM_FT_BYTES:
 		bval = nvmeadm_apply_addend(bval, bit->nfb_desc,
@@ -573,11 +573,12 @@ nvmeadm_field_extract_u128(const nvmeadm_field_t *field, const void *data,
 	(void) memcpy(&u128, data + field->nf_off, sizeof (u128));
 
 	if (u128.hi == 0) {
-		(void) snprintf(ofarg->fo_val, sizeof (ofarg->fo_val), "0x%x",
-		    u128.lo);
+		(void) snprintf(ofarg->fo_val, sizeof (ofarg->fo_val), "0x%llx",
+		    (u_longlong_t)u128.lo);
 	} else {
 		(void) snprintf(ofarg->fo_val, sizeof (ofarg->fo_val),
-		    "0x%x%016x", u128.hi, u128.lo);
+		    "0x%llx%016llx", (u_longlong_t)u128.hi,
+		    (u_longlong_t)u128.lo);
 	}
 
 	switch (field->nf_type) {
@@ -612,10 +613,11 @@ nvmeadm_field_extract_u128(const nvmeadm_field_t *field, const void *data,
 		nvmeadm_apply_addend_u128(field, &u128);
 		if (u128.hi == 0) {
 			(void) snprintf(ofarg->fo_hval, sizeof (ofarg->fo_hval),
-			    "0x%x", u128.lo);
+			    "0x%llx", (u_longlong_t)u128.lo);
 		} else {
 			(void) snprintf(ofarg->fo_hval, sizeof (ofarg->fo_hval),
-			    "0x%x%016x", u128.hi, u128.lo);
+			    "0x%llx%016llx",
+			    (u_longlong_t)u128.hi, (u_longlong_t)u128.lo);
 		}
 		break;
 	default:
@@ -721,8 +723,8 @@ nvmeadm_field_extract(const nvmeadm_field_t *field, const void *data,
 		nicenum(val, ofarg->fo_hval, sizeof (ofarg->fo_hval));
 		break;
 	case NVMEADM_FT_PERCENT:
-		(void) snprintf(ofarg->fo_hval, sizeof (ofarg->fo_hval), "%u%%",
-		    val);
+		(void) snprintf(ofarg->fo_hval, sizeof (ofarg->fo_hval),
+		    "%llu%%", (u_longlong_t)val);
 		break;
 	case NVMEADM_FT_GUID:
 		/*

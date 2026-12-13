@@ -331,7 +331,7 @@ nvmeadm_phyeye_wait(const nvme_process_arg_t *npa, nvme_log_req_t *req,
 	while (now < end) {
 		if (tty) {
 			(void) printf("\r%u/%u seconds elapsed",
-			    (now - start) / NANOSEC, wait);
+			    (uint_t)((now - start) / NANOSEC), wait);
 			(void) fflush(stdout);
 		}
 		(void) sleep(1);
@@ -352,7 +352,7 @@ nvmeadm_phyeye_wait(const nvme_process_arg_t *npa, nvme_log_req_t *req,
 	}
 
 	(void) printf("Measurement incomplete, proceeding to check over an "
-	    "additional %u seconds\n", max - wait);
+	    "additional %u seconds\n", 2 * wait);
 	uint32_t extra = 0;
 	now = gethrtime();
 	hrtime_t phase2 = now;
@@ -373,8 +373,8 @@ nvmeadm_phyeye_wait(const nvme_process_arg_t *npa, nvme_log_req_t *req,
 		extra++;
 		if (tty) {
 			(void) printf("\rMeasurement still not available after "
-			    "%u attempts (%u seconds)", extra, (now - phase2) /
-			    NANOSEC);
+			    "%u attempts (%u seconds)", extra,
+			    (uint_t)((now - phase2) / NANOSEC));
 			(void) fflush(stdout);
 		}
 	}

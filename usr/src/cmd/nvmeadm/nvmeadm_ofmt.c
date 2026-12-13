@@ -227,8 +227,8 @@ nvmeadm_list_nsid_ofmt_cb(ofmt_arg_t *ofmt_arg, char *buf, uint_t buflen)
 		break;
 	case NVME_LIST_NS_FORMAT:
 		if (fmt != NULL) {
-			ret = snprintf(buf, buflen, "%u+%u",
-			    nvme_nvm_lba_fmt_data_size(fmt),
+			ret = snprintf(buf, buflen, "%llu+%u",
+			    (u_longlong_t)nvme_nvm_lba_fmt_data_size(fmt),
 			    nvme_nvm_lba_fmt_meta_size(fmt));
 		} else if (level < NVME_NS_DISC_F_ACTIVE) {
 			ret = strlcpy(buf, "-", buflen);
@@ -248,8 +248,8 @@ nvmeadm_list_nsid_ofmt_cb(ofmt_arg_t *ofmt_arg, char *buf, uint_t buflen)
 		break;
 	case NVME_LIST_NS_FMTDS:
 		if (fmt != NULL) {
-			ret = snprintf(buf, buflen, "%u",
-			    nvme_nvm_lba_fmt_data_size(fmt));
+			ret = snprintf(buf, buflen, "%llu",
+			    (u_longlong_t)nvme_nvm_lba_fmt_data_size(fmt));
 		} else if (level < NVME_NS_DISC_F_ACTIVE) {
 			ret = strlcpy(buf, "-", buflen);
 		} else {
