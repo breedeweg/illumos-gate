@@ -80,9 +80,10 @@ SYMBOL_VERSION SUNW_1.2 {
 	cpc_walk_events_pic;
 	cpc_walk_requests;
 
-	# On all platforms other than amd64, SUNW_1.2 inherts SUNW_1.1,
-	# which supplies additional functions. On amd64, there is no SUNW_1.1.
-$if !(_x86 && _ELF64)
+	# On sparc and 32-bit x86, SUNW_1.2 inherits SUNW_1.1, which supplies
+	# the obsolete CPCv1 functions. The 64-bit-only platforms, amd64 and
+	# aarch64, never had CPCv1, so they have no SUNW_1.1.
+$if _sparc || (_x86 && _ELF32)
 } SUNW_1.1 ;
 
 SYMBOL_VERSION SUNW_1.1 {
