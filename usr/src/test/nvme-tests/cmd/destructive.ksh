@@ -35,7 +35,7 @@ de_rundir="$de_root/runfiles"
 de_file="destruct.run"
 de_runfile="$de_rundir/$de_file"
 de_runner="/opt/test-runner/bin/run"
-de_check="$de_root/tests/libnvme/check-destruct.64"
+de_check="$de_root/tests/libnvme/64/check-destruct.64"
 
 
 if (( $# == 0 )); then
