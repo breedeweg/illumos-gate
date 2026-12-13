@@ -469,18 +469,25 @@ JAVA_SUBDIRS = availdevs	# Uses libzfs_jni, for some reason
 
 $(ENABLE_JAVA)COMMON_SUBDIRS += $(JAVA_SUBDIRS)
 
-# XXXARM: Things not built on AArch64 yet
-# abi - not interesting
-# bnu - uses FILE internals not available to LP64
-# latencytop - needs glib
-# powertop - not ported
+# XXXARM: Things not built on AArch64.
 #
+# Decided not to port:
+# abi - not interesting
+# bnu - uucp and cu are obsolete (and use FILE internals not available
+#	to LP64)
+# csh - /usr/bin/csh is tcsh (shell/tcsh), not this one
+# luxadm - Fibre Channel SAN administration, super confused about
+#	platforms, and probably needs libs
+# sh - /usr/bin/sh is ksh93; the Bourne shell is not 64bit clean
+# tsol - Trusted Extensions; not ported (or 64bit clean)
+# vi - /usr/bin/vi is vim (editor/vim); this one is not 64bit clean
+#
+# Not yet:
 # cpc - not ported (nor libcpc)
-# csh - not 64bit clean
-# luxadm - super confused about platforms, and probably needs libs
-# sh - not 64bit clean
-# tsol - not ported (or 64bit clean)
-# vi - not 64bit clean / not ported
+# latencytop - a DTrace consumer, and the aarch64 kernel has no DTrace
+#	drivers yet.  glib is in the sysroot, and it builds LP64 clean.
+# powertop - a DTrace consumer too, with x86 power management backends
+#	(turbo, cpudrv); revisit with DTrace and arm CPU power management
 $(NOT_AARCH64_BLD)COMMON_SUBDIRS +=	\
 	abi		\
 	bnu		\
