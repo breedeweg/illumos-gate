@@ -68,7 +68,7 @@ latencytop_trans: latencytop.trans
 	$(CP) $^ $@
 
 $(WRAPOBJ): latencytop_d latencytop_trans
-	$(ELFWRAP) -64 -o $(WRAPOBJ) latencytop_d \
+	$(ELFWRAP) $(ELFWRAP_FLAGS64) -o $(WRAPOBJ) latencytop_d \
 		latencytop_trans
 
 clean:

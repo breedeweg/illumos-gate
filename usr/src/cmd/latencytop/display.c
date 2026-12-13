@@ -177,7 +177,7 @@ print_statistics(WINDOW * window, int begin_line, int nlines, void *list)
 		(void) snprintf(tmp, sizeof (tmp), "%s", reason);
 		(void) mvwprintw(window, i + begin_line, 0, "%s", tmp);
 
-		(void) snprintf(tmp, sizeof (tmp), "%llu", count);
+		(void) snprintf(tmp, sizeof (tmp), "%llu", (u_longlong_t)count);
 		fill_space_left(tmp, WIDTH_COUNT, sizeof (tmp));
 		(void) mvwprintw(window, i + begin_line, BEGIN_COUNT,
 		    "%s", tmp);

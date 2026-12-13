@@ -212,7 +212,7 @@ lt_klog_log(int level, pid_t pid, char *stack,
 
 	str_len = strlen(stack) + 20;
 	str = lt_malloc(str_len);
-	(void) snprintf(str, str_len, "%ld, \"%s\"", pid, stack);
+	(void) snprintf(str, str_len, "%d, \"%s\"", (int)pid, stack);
 	entry = (lt_stat_data_t *)g_hash_table_lookup(klog_table, str);
 
 	if (entry == NULL) {
