@@ -30,6 +30,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 #include <libintl.h>
 #include <priv.h>
@@ -61,7 +62,7 @@ set_gssd_uid(uid_t uid)
 			    "fatal: can't allocate privilege set (%s)\n"),
 			    strerror(ENOMEM));
 			syslog(LOG_ERR, "Fatal: can't allocate privilege "
-			    "set (%s)"), strerror(ENOMEM);
+			    "set (%s)", strerror(ENOMEM));
 			exit(1);
 		}
 		/* P has the privs we need when we need privs */

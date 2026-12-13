@@ -68,7 +68,6 @@ DIRS=	$(ROOTLIB)
 CPPFLAGS += -I$(SRC)/uts/common/gssapi/include
 
 CERRWARN += -_gcc=-Wno-unused-variable
-CERRWARN += -_gcc=-Wno-implicit-function-declaration
 CERRWARN += -_gcc=-Wno-parentheses
 CERRWARN += $(CNOWARN_UNINIT)
 

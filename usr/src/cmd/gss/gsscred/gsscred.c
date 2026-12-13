@@ -230,7 +230,7 @@ addUser(const char *name, const char *nameOidStr,
 				gss_release_buffer(&minor, &fullName);
 				return;
 			}
-			sprintf(uidStr, "%ld", aUser->pw_uid);
+			sprintf(uidStr, "%u", (uint_t)aUser->pw_uid);
 			uidPtr = uidStr;
 		}
 		else
@@ -291,7 +291,7 @@ addUser(const char *name, const char *nameOidStr,
 			continue;
 		}
 
-		sprintf(uidStr, "%ld", aUser->pw_uid);
+		sprintf(uidStr, "%u", (uint_t)aUser->pw_uid);
 		sprintf(comment, "%s, %s", aUser->pw_name, mechOidStr);
 		if (tableSource == GSSCRED_FLAT_FILE)
 			retCode = file_addGssCredEntry(&hexBufDesc,

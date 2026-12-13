@@ -60,7 +60,11 @@ struct gssd_ctx_slot {
 	OM_uint32	create_time;
 	OM_uint32	verf;
 	gss_ctx_id_t	ctx;
-	gss_ctx_id_t	rpcctx;
+	/*
+	 * The handle the kernel sees: a slot number + 1, 32 bits like the
+	 * kernel's gssd_ctx_id_t, whatever the size of a pointer here.
+	 */
+	OM_uint32	rpcctx;
 };
 
 struct gssd_ctx_slot *gssd_ctx_slot_tbl;
@@ -165,7 +169,7 @@ gssd_setup(char *arg)
 		(void) fprintf(stderr,
 			gettext("[%s] could not allocate %d byte context table"
 			"\n"), arg,
-			(sizeof (struct gssd_ctx_slot) * max_contexts));
+			(int)(sizeof (struct gssd_ctx_slot) * max_contexts));
 		exit(1);
 	}
 
@@ -175,7 +179,7 @@ gssd_setup(char *arg)
 		gssd_ctx_slot_tbl[i].inuse = FALSE;
 		gssd_ctx_slot_tbl[i].verf = 0;
 		gssd_ctx_slot_tbl[i].create_time = 0;
-		gssd_ctx_slot_tbl[i].rpcctx = (gss_ctx_id_t)(i + 1);
+		gssd_ctx_slot_tbl[i].rpcctx = i + 1;
 	}
 
 	gssd_ctx_slot_tbl[max_contexts - 1].lru_next = &gssd_ctx_slot_tbl[0];
@@ -183,7 +187,7 @@ gssd_setup(char *arg)
 	gssd_ctx_slot_tbl[0].inuse = FALSE;
 	gssd_ctx_slot_tbl[0].verf = 0;
 	gssd_ctx_slot_tbl[0].create_time = 0;
-	gssd_ctx_slot_tbl[0].rpcctx = (gss_ctx_id_t)1;
+	gssd_ctx_slot_tbl[0].rpcctx = 1;
 
 	gssd_lru_head = &gssd_ctx_slot_tbl[0];
 }
@@ -250,15 +254,17 @@ gssd_alloc_slot(gss_ctx_id_t ctx)
 static struct gssd_ctx_slot *
 gssd_handle_to_slot(GSS_CTX_ID_T *h)
 {
-	intptr_t i;
+	OM_uint32 v;
+	int i;
 
 	if (h->GSS_CTX_ID_T_len == 0) {
 		return (NULL);
 	}
-	if (h->GSS_CTX_ID_T_len != sizeof (i))
+	if (h->GSS_CTX_ID_T_len != sizeof (v))
 		return (NULL);
 
-	i = (*(intptr_t *)(h->GSS_CTX_ID_T_val)) - 1;
+	(void) memcpy(&v, h->GSS_CTX_ID_T_val, sizeof (v));
+	i = (int)v - 1;
 
 	if (i < 0 || i >= max_contexts)
 		return (NULL);
@@ -640,8 +646,7 @@ gss_add_cred_1_svc(argp, res, rqstp)
 
 		if (gssd_debug)
 			fprintf(stderr,
-				gettext("gss_add_cred:import name"),
-				gettext(" failed status %d \n"),
+				gettext("gss_add_cred:import name failed status %d \n"),
 				res->status);
 		res->status = (OM_uint32)GSS_S_FAILURE;
 		res->minor_status = minor_status;
@@ -1033,16 +1038,16 @@ struct svc_req *rqstp;
 
 		res->gssd_context_verifier = slot->verf;
 
-		res->context_handle.GSS_CTX_ID_T_len = sizeof (gss_ctx_id_t);
+		res->context_handle.GSS_CTX_ID_T_len = sizeof (slot->rpcctx);
 		res->context_handle.GSS_CTX_ID_T_val =
-			(void *)malloc(sizeof (gss_ctx_id_t));
+			(void *)malloc(sizeof (slot->rpcctx));
 		if (!res->context_handle.GSS_CTX_ID_T_val) {
 			free(name_type->elements);
 			return (GSS_S_FAILURE);
 		}
 
 		memcpy(res->context_handle.GSS_CTX_ID_T_val, &slot->rpcctx,
-			sizeof (gss_ctx_id_t));
+			sizeof (slot->rpcctx));
 
 		res->output_token.GSS_BUFFER_T_len =
 			(uint_t)output_token.length;
@@ -1268,9 +1273,9 @@ struct svc_req *rqstp;
 		 * upon GSS_S_CONTINUE_NEEDED only the following
 		 * parameters are ready: minor, ctxt, and output token
 		 */
-		res->context_handle.GSS_CTX_ID_T_len = sizeof (gss_ctx_id_t);
+		res->context_handle.GSS_CTX_ID_T_len = sizeof (slot->rpcctx);
 		res->context_handle.GSS_CTX_ID_T_val =
-			(void *)malloc(sizeof (gss_ctx_id_t));
+			(void *)malloc(sizeof (slot->rpcctx));
 		if (!res->context_handle.GSS_CTX_ID_T_val) {
 			res->status = (OM_uint32)GSS_S_FAILURE;
 			res->minor_status = 0;
@@ -1286,7 +1291,7 @@ struct svc_req *rqstp;
 		}
 
 		memcpy(res->context_handle.GSS_CTX_ID_T_val, &slot->rpcctx,
-			sizeof (gss_ctx_id_t));
+			sizeof (slot->rpcctx));
 		res->gssd_context_verifier = slot->verf;
 
 		res->output_token.GSS_BUFFER_T_len =
@@ -1526,9 +1531,9 @@ struct svc_req *rqstp;
 			gssd_rel_slot(slot);
 		}
 	} else {
-		res->context_handle.GSS_CTX_ID_T_len = sizeof (gss_ctx_id_t);
+		res->context_handle.GSS_CTX_ID_T_len = sizeof (slot->rpcctx);
 		res->context_handle.GSS_CTX_ID_T_val =
-			(void *)malloc(sizeof (gss_ctx_id_t));
+			(void *)malloc(sizeof (slot->rpcctx));
 		if (!res->context_handle.GSS_CTX_ID_T_val) {
 			return (GSS_S_FAILURE);
 		}
@@ -1548,7 +1553,7 @@ struct svc_req *rqstp;
 		}
 
 		memcpy(res->context_handle.GSS_CTX_ID_T_val, &slot->rpcctx,
-			sizeof (gss_ctx_id_t));
+			sizeof (slot->rpcctx));
 
 		res->output_token.GSS_BUFFER_T_len = 0;
 		res->output_token.GSS_BUFFER_T_val = NULL;
@@ -1638,9 +1643,9 @@ gss_export_sec_context_1_svc(argp, res, rqstp)
 			gssd_rel_slot(slot);
 		}
 	} else {
-		res->context_handle.GSS_CTX_ID_T_len = sizeof (gss_ctx_id_t);
+		res->context_handle.GSS_CTX_ID_T_len = sizeof (slot->rpcctx);
 		res->context_handle.GSS_CTX_ID_T_val =
-					(void *)malloc(sizeof (gss_ctx_id_t));
+					(void *)malloc(sizeof (slot->rpcctx));
 
 		if (slot == NULL || slot->ctx != context_handle) {
 			/*
@@ -1657,7 +1662,7 @@ gss_export_sec_context_1_svc(argp, res, rqstp)
 		}
 
 		memcpy(res->context_handle.GSS_CTX_ID_T_val, &slot->rpcctx,
-			sizeof (gss_ctx_id_t));
+			sizeof (slot->rpcctx));
 		res->output_token.GSS_BUFFER_T_len = 0;
 		res->output_token.GSS_BUFFER_T_val = NULL;
 	}

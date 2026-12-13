@@ -38,6 +38,7 @@
 #include <gssapi/gssapi_ext.h>
 #include "gssd.h"
 #include <rpc/rpc.h>
+#include "gssdtest_proto.h"
 
 #define	_KERNEL
 #include <gssapi/gssapi.h>
@@ -1123,7 +1124,7 @@ char **argv;
 			gss_release_buffer(&minor_status, &src_name);
 			return;
 		}
-		printf(gettext("src name = %s\n"), src_name_string.value);
+		printf(gettext("src name = %s\n"), (char *)src_name_string.value);
 		gss_release_name(&minor_status, &gss_name);
 		gss_release_buffer(&minor_status, &src_name_string);
 		gss_release_buffer(&minor_status, &src_name);
@@ -1368,9 +1369,7 @@ char **argv;
 	OM_uint32 minor_status;
 	gss_ctx_id_t context_handle;
 	int qop_req;
-	uid_t uid;
 
-	uid = (uid_t) getuid();
 
 	/* specify the default quality of protection */
 
@@ -1418,8 +1417,7 @@ char **argv;
 			context_handle,
 			qop_req,
 			&message_buffer,
-			&msg_token,
-			uid);
+			&msg_token);
 
 	/* store major and minor status for gss_display_status() call */
 
@@ -1445,9 +1443,7 @@ char **argv;
 	OM_UINT32 status, minor_status;
 	gss_ctx_id_t context_handle;
 	int qop_state;
-	uid_t uid;
 
-	uid = (uid_t) getuid();
 
 	/* set up the arguments specified in the input parameters */
 
@@ -1479,8 +1475,7 @@ char **argv;
 			context_handle,
 			&message_buffer,
 			&msg_token,
-			&qop_state,
-			uid);
+			&qop_state);
 
 	/* store major and minor status for gss_display_status() call */
 
@@ -1496,7 +1491,7 @@ char **argv;
 		/* print out the verified message */
 
 		printf(gettext(
-			"verified message = \"%s\"\n\n"), message_buffer.value);
+			"verified message = \"%s\"\n\n"), (char *)message_buffer.value);
 
 		/* print out the quality of protection returned */
 
@@ -1524,9 +1519,7 @@ char **argv;
 	int qop_req;
 	gss_buffer_desc input_message_buffer;
 	int conf_state;
-	uid_t uid;
 
-	uid = (uid_t) getuid();
 
 	/*
 	 * specify the default confidentiality requested (both integrity
@@ -1582,8 +1575,7 @@ char **argv;
 			qop_req,
 			&input_message_buffer,
 			&conf_state,
-			&message_buffer,
-			uid);
+			&message_buffer);
 
 	/* store major and minor status for gss_display_status() call */
 
@@ -1616,9 +1608,7 @@ char **argv;
 	gss_buffer_desc output_message_buffer;
 	int conf_state;
 	int qop_state;
-	uid_t uid;
 
-	uid = (uid_t) getuid();
 
 	/* set up the arguments specified in the input parameters */
 
@@ -1651,8 +1641,7 @@ char **argv;
 			&message_buffer,
 			&output_message_buffer,
 			&conf_state,
-			&qop_state,
-			uid);
+			&qop_state);
 
 	/* store major and minor status for gss_display_status() call */
 
@@ -1662,7 +1651,7 @@ char **argv;
 	if (status == GSS_S_COMPLETE) {
 		printf(gettext("\nunseal succeeded\n\n"));
 		printf(gettext("unsealed message = \"%s\"\n\n"),
-			output_message_buffer.value);
+			(char *)output_message_buffer.value);
 		if (conf_state)
 			printf(gettext("confidentiality and integrity used\n"));
 		else
@@ -1742,7 +1731,7 @@ char **argv;
 				uid);
 
 	if (status == GSS_S_COMPLETE) {
-		printf(gettext("status =\n  %s\n\n"), status_string.value);
+		printf(gettext("status =\n  %s\n\n"), (char *)status_string.value);
 	} else if (status == GSS_S_BAD_MECH) {
 		printf(gettext("invalide mechanism OID\n\n"));
 	} else {
@@ -1777,7 +1766,7 @@ char **argv;
 		int i;
 		char *string;
 
-		printf(gettext("%d supported mechanism%s%s\n"), oid_set->count,
+		printf(gettext("%d supported mechanism%s%s\n"), (int)oid_set->count,
 			(oid_set->count == 1) ? "" : "s",
 			(oid_set->count > 0) ? ":" : "");
 
