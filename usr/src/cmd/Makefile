@@ -506,6 +506,7 @@ aarch64_SUBDIRS=	\
 	ahciem		\
 	efibootmgr	\
 	ficl		\
+	nvmeadm		\
 	xhci
 
 i386_SUBDIRS=		\
@@ -521,7 +522,6 @@ i386_SUBDIRS=		\
 	diskscan	\
 	efibootmgr	\
 	ficl		\
-	nvmeadm		\
 	pptadm		\
 	rdmsr		\
 	rsrvrctl	\
