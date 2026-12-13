@@ -34,6 +34,16 @@ set name=pkg.summary value="CPU Performance Counter driver"
 set name=pkg.description value="Kernel support for CPU Performance Counters"
 set name=info.classification value=org.opensolaris.category.2008:System/Core
 dir  path=platform group=sys
+$(aarch64_ONLY)dir path=platform/armv8
+$(aarch64_ONLY)dir path=platform/armv8/kernel
+$(aarch64_ONLY)dir path=platform/armv8/kernel/drv
+$(aarch64_ONLY)dir path=platform/armv8/kernel/drv/$(ARCH64)
+$(aarch64_ONLY)file path=platform/armv8/kernel/drv/$(ARCH64)/cpc group=sys
+$(aarch64_ONLY)file path=platform/armv8/kernel/drv/cpc.conf group=sys
+$(aarch64_ONLY)dir path=platform/armv8/kernel/sys
+$(aarch64_ONLY)dir path=platform/armv8/kernel/sys/$(ARCH64)
+$(aarch64_ONLY)hardlink path=platform/armv8/kernel/sys/$(ARCH64)/cpc \
+    target=../../drv/$(ARCH64)/cpc
 $(i386_ONLY)dir path=platform/i86pc group=sys
 $(i386_ONLY)dir path=platform/i86pc/kernel group=sys
 $(i386_ONLY)dir path=platform/i86pc/kernel/drv group=sys
