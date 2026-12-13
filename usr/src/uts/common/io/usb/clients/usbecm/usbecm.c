@@ -1726,7 +1726,8 @@ usbecm_parse_intr_data(usbecm_state_t *ecmp, mblk_t *data)
 static int
 usbecm_restore_device_state(usbecm_state_t *ecmp)
 {
-	int	state;
+	int		state;
+	boolean_t	started;
 
 	USB_DPRINTF_L4(PRINT_MASK_EVENTS, ecmp->ecm_lh,
 	    "usbecm_restore_device_state: ");
@@ -1784,7 +1785,17 @@ usbecm_restore_device_state(usbecm_state_t *ecmp)
 	 */
 	mutex_enter(&ecmp->ecm_mutex);
 	state = ecmp->ecm_dev_state = USB_DEV_ONLINE;
+	started = (ecmp->ecm_mac_state == USBECM_MAC_STARTED);
 	mutex_exit(&ecmp->ecm_mutex);
+
+	/*
+	 * While the device was gone, usbecm_m_tx() handed packets back to MAC,
+	 * which then holds every transmit until we call mac_tx_update(). Only
+	 * a transmit completion calls it, and with transmits held there is
+	 * none, so without this the interface would never send again.
+	 */
+	if (started)
+		mac_tx_update(ecmp->ecm_mh);
 
 	return (state);
 }
