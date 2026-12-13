@@ -1502,6 +1502,7 @@ prstat/prstat
 
 prtconf/*/prtconf
 
+prtdiag/aarch64/prtdiag
 prtdiag/i386/prtdiag
 
 prtvtoc/prtvtoc
