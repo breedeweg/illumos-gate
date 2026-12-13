@@ -2895,6 +2895,7 @@ usbecm_open_pipes(usbecm_state_t *ecmp)
 {
 	int		rval = USB_SUCCESS;
 	usb_ep_data_t	*in_data, *out_data, *intr_pipe;
+	usb_ep_xdescr_t	in_xdescr, out_xdescr, intr_xdescr;
 	usb_pipe_policy_t policy;
 	int		altif;
 
@@ -2953,10 +2954,27 @@ usbecm_open_pipes(usbecm_state_t *ecmp)
 		return (rval);
 	}
 
+	/*
+	 * SuperSpeed devices need the endpoints' companion descriptors,
+	 * which only usb_pipe_xopen() passes on.
+	 */
+	if (usb_ep_xdescr_fill(USB_EP_XDESCR_CURRENT_VERSION, ecmp->ecm_dip,
+	    in_data, &in_xdescr) != USB_SUCCESS ||
+	    usb_ep_xdescr_fill(USB_EP_XDESCR_CURRENT_VERSION, ecmp->ecm_dip,
+	    out_data, &out_xdescr) != USB_SUCCESS ||
+	    (intr_pipe != NULL &&
+	    usb_ep_xdescr_fill(USB_EP_XDESCR_CURRENT_VERSION, ecmp->ecm_dip,
+	    intr_pipe, &intr_xdescr) != USB_SUCCESS)) {
+		USB_DPRINTF_L2(PRINT_MASK_OPEN, ecmp->ecm_lh,
+		    "usbecm_open_pipes: can't fill endpoint descriptors");
+
+		return (USB_FAILURE);
+	}
+
 	policy.pp_max_async_reqs = 2;
 
 	/* Open bulk in endpoint */
-	if (usb_pipe_open(ecmp->ecm_dip, &in_data->ep_descr, &policy,
+	if (usb_pipe_xopen(ecmp->ecm_dip, &in_xdescr, &policy,
 	    USB_FLAGS_SLEEP, &ecmp->ecm_bulkin_ph) != USB_SUCCESS) {
 		USB_DPRINTF_L2(PRINT_MASK_OPEN, ecmp->ecm_lh,
 		    "usbecm_open_pipes: open bulkin pipe failed!");
@@ -2965,7 +2983,7 @@ usbecm_open_pipes(usbecm_state_t *ecmp)
 	}
 
 	/* Open bulk out endpoint */
-	if (usb_pipe_open(ecmp->ecm_dip, &out_data->ep_descr, &policy,
+	if (usb_pipe_xopen(ecmp->ecm_dip, &out_xdescr, &policy,
 	    USB_FLAGS_SLEEP, &ecmp->ecm_bulkout_ph) != USB_SUCCESS) {
 		USB_DPRINTF_L2(PRINT_MASK_OPEN, ecmp->ecm_lh,
 		    "usbecm_open_pipes: open bulkout pipe failed!");
@@ -2978,7 +2996,7 @@ usbecm_open_pipes(usbecm_state_t *ecmp)
 
 	/* Open interrupt endpoint if found. */
 	if (intr_pipe != NULL) {
-		if (usb_pipe_open(ecmp->ecm_dip, &intr_pipe->ep_descr, &policy,
+		if (usb_pipe_xopen(ecmp->ecm_dip, &intr_xdescr, &policy,
 		    USB_FLAGS_SLEEP, &ecmp->ecm_intr_ph) != USB_SUCCESS) {
 			USB_DPRINTF_L2(PRINT_MASK_OPEN, ecmp->ecm_lh,
 			    "usbecm_open_pipes: "
