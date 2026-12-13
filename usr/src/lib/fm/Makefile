@@ -31,6 +31,7 @@ SUBDIRS =		\
 	libdiskstatus	\
 	libseslog	\
 	libfmd_adm	\
+	libfmd_agent	\
 	libfmd_log	\
 	libfmd_msg	\
 	libfmd_snmp	\
@@ -38,10 +39,6 @@ SUBDIRS =		\
 	libfmnotify	\
 	.WAIT		\
 	topo
-
-# XXXARM:
-# libfm_agent - not ported
-$(NOT_AARCH64_BLD)SUBDIRS += libfmd_agent
 
 libfmd_snmp: libfmd_adm topo
 libfmevent: topo

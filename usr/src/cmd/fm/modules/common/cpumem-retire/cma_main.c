@@ -348,10 +348,12 @@ static const cma_subscriber_t cma_subrs[] = {
 	{ "fault.memory.datapath", FM_FMRI_SCHEME_CPU, FM_CPU_SCHEME_VERSION,
 	    NULL },
 
+#ifdef sparc
 	/*
 	 * The following faults do NOT retire a cpu thread,
 	 * and therefore must be intercepted before
 	 * the default "fault.cpu.*" dispatch to cma_cpu_cpu_retire.
+	 * (cma_cache_way_retire() is SPARC-only.)
 	 */
 	{ "fault.cpu.ultraSPARC-IVplus.l2cachedata-line",
 	    FM_FMRI_SCHEME_CPU, FM_CPU_SCHEME_VERSION,
@@ -365,6 +367,7 @@ static const cma_subscriber_t cma_subrs[] = {
 	{ "fault.cpu.ultraSPARC-IVplus.l3cachetag-line",
 	    FM_FMRI_SCHEME_CPU, FM_CPU_SCHEME_VERSION,
 	    cma_cache_way_retire },
+#endif	/* sparc */
 
 	/*
 	 * Default "fault.cpu.*" for "cpu" scheme ASRU dispatch.

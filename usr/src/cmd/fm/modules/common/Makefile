@@ -42,8 +42,7 @@ SUBDIRS =			\
 	zfs-diagnosis		\
 	zfs-retire
 
-# XXXARM: not ported
-$(NOT_AARCH64_BLD)SUBDIRS += cpumem-retire 
+SUBDIRS += cpumem-retire
 
 
 include ../../Makefile.subdirs

@@ -38,7 +38,6 @@ SUBDIRS = \
 	svc \
 	zfs
 
-# XXXARM: Not ported
-$(NOT_AARCH64_BLD)SUBDIRS += mem
+SUBDIRS += mem
 
 include ../Makefile.subdirs
