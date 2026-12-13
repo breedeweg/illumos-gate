@@ -184,6 +184,7 @@ COMMON_SUBDIRS=	\
 	groups		\
 	growfs		\
 	grpck		\
+	gss		\
 	hal		\
 	halt		\
 	head		\
@@ -211,6 +212,7 @@ COMMON_SUBDIRS=	\
 	iscsiadm	\
 	iscsid		\
 	iscsitsvc	\
+	isns		\
 	itadm		\
 	kbd		\
 	keyserv		\
@@ -475,8 +477,6 @@ $(ENABLE_JAVA)COMMON_SUBDIRS += $(JAVA_SUBDIRS)
 #
 # cpc - not ported (nor libcpc)
 # csh - not 64bit clean
-# gss - not 64bit clean
-# isns - not 64bit clean
 # luxadm - super confused about platforms, and probably needs libs
 # sh - not 64bit clean
 # tsol - not ported (or 64bit clean)
@@ -486,8 +486,6 @@ $(NOT_AARCH64_BLD)COMMON_SUBDIRS +=	\
 	bnu		\
 	cpc		\
 	csh		\
-	gss		\
-	isns		\
 	latencytop	\
 	luxadm		\
 	powertop	\
