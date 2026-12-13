@@ -1025,6 +1025,110 @@ read_amcntenset0(void)
 	return (reg);
 }
 
+
+/*
+ * Performance Monitors Extension (PMUv3) registers, used by the performance
+ * counter back end (pcbe.ARM).  The event counters and their type registers
+ * are numbered in the register name, so the back end reaches those through a
+ * switch on the counter number.
+ */
+
+/* PMCR_EL0 - control: N (number of event counters), LC, C, P, E */
+extern __GNU_INLINE uint64_t
+read_pmcr(void)
+{
+	uint64_t reg;
+	__asm__ __volatile__("mrs %0, pmcr_el0":"=r"(reg)::"memory");
+	return (reg);
+}
+
+extern __GNU_INLINE void
+write_pmcr(uint64_t reg)
+{
+	__asm__ __volatile__("msr pmcr_el0, %0"::"r"(reg):"memory");
+}
+
+/* PMCEID0_EL0 and PMCEID1_EL0 - common events 0x00-0x1f and 0x20-0x3f */
+extern __GNU_INLINE uint64_t
+read_pmceid0(void)
+{
+	uint64_t reg;
+	__asm__ __volatile__("mrs %0, pmceid0_el0":"=r"(reg)::"memory");
+	return (reg);
+}
+
+extern __GNU_INLINE uint64_t
+read_pmceid1(void)
+{
+	uint64_t reg;
+	__asm__ __volatile__("mrs %0, pmceid1_el0":"=r"(reg)::"memory");
+	return (reg);
+}
+
+/* PMCNTENSET_EL0 and PMCNTENCLR_EL0 - counter enables, bit 31 for PMCCNTR */
+extern __GNU_INLINE void
+write_pmcntenset(uint64_t reg)
+{
+	__asm__ __volatile__("msr pmcntenset_el0, %0"::"r"(reg):"memory");
+}
+
+extern __GNU_INLINE void
+write_pmcntenclr(uint64_t reg)
+{
+	__asm__ __volatile__("msr pmcntenclr_el0, %0"::"r"(reg):"memory");
+}
+
+/* PMINTENCLR_EL1 - overflow interrupt disables */
+extern __GNU_INLINE void
+write_pmintenclr(uint64_t reg)
+{
+	__asm__ __volatile__("msr pmintenclr_el1, %0"::"r"(reg):"memory");
+}
+
+/* PMOVSSET_EL0 and PMOVSCLR_EL0 - overflow flags */
+extern __GNU_INLINE uint64_t
+read_pmovsset(void)
+{
+	uint64_t reg;
+	__asm__ __volatile__("mrs %0, pmovsset_el0":"=r"(reg)::"memory");
+	return (reg);
+}
+
+extern __GNU_INLINE void
+write_pmovsclr(uint64_t reg)
+{
+	__asm__ __volatile__("msr pmovsclr_el0, %0"::"r"(reg):"memory");
+}
+
+/* PMCCNTR_EL0 - the cycle counter, 64 bits wide with PMCR_EL0.LC set */
+extern __GNU_INLINE uint64_t
+read_pmccntr(void)
+{
+	uint64_t reg;
+	__asm__ __volatile__("mrs %0, pmccntr_el0":"=r"(reg)::"memory");
+	return (reg);
+}
+
+extern __GNU_INLINE void
+write_pmccntr(uint64_t reg)
+{
+	__asm__ __volatile__("msr pmccntr_el0, %0"::"r"(reg):"memory");
+}
+
+/* PMCCFILTR_EL0 - the cycle counter's exception level filter */
+extern __GNU_INLINE void
+write_pmccfiltr(uint64_t reg)
+{
+	__asm__ __volatile__("msr pmccfiltr_el0, %0"::"r"(reg):"memory");
+}
+
+/* PMUSERENR_EL0 - EL0 access to the PMU registers */
+extern __GNU_INLINE void
+write_pmuserenr(uint64_t reg)
+{
+	__asm__ __volatile__("msr pmuserenr_el0, %0"::"r"(reg):"memory");
+}
+
 #ifdef __cplusplus
 }
 #endif
