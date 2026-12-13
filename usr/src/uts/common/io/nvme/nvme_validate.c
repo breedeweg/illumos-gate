@@ -1213,7 +1213,7 @@ nvme_validate_ctrl_attach_detach_ns(nvme_t *nvme, nvme_ioctl_common_t *com)
 	ctrl_data.vcd_vers = &nvme->n_version;
 	ctrl_data.vcd_id = nvme->n_idctl;
 
-	if (!nvme_fw_cmds_supported(&ctrl_data)) {
+	if (!nvme_nsmgmt_cmds_supported(&ctrl_data)) {
 		return (nvme_ioctl_error(com, NVME_IOCTL_E_CTRL_NS_MGMT_UNSUP,
 		    0, 0));
 	}
@@ -1229,7 +1229,7 @@ nvme_validate_ns_delete(nvme_t *nvme, nvme_ioctl_common_t *com)
 	ctrl_data.vcd_vers = &nvme->n_version;
 	ctrl_data.vcd_id = nvme->n_idctl;
 
-	if (!nvme_fw_cmds_supported(&ctrl_data)) {
+	if (!nvme_nsmgmt_cmds_supported(&ctrl_data)) {
 		return (nvme_ioctl_error(com, NVME_IOCTL_E_CTRL_NS_MGMT_UNSUP,
 		    0, 0));
 	}
