@@ -39,8 +39,9 @@ $(not_aarch64)file path=usr/include/libcpc.h
 $(not_aarch64)file path=usr/include/libpctx.h
 dir  path=usr/include/sys
 dir  path=usr/kernel group=sys
-$(not_aarch64)dir path=usr/kernel/pcbe group=sys
-$(not_aarch64)dir path=usr/kernel/pcbe/$(ARCH64) group=sys
+dir  path=usr/kernel/pcbe group=sys
+dir  path=usr/kernel/pcbe/$(ARCH64) group=sys
+$(aarch64_ONLY)file path=usr/kernel/pcbe/$(ARCH64)/pcbe.ARM group=sys mode=0755
 $(i386_ONLY)file path=usr/kernel/pcbe/$(ARCH64)/pcbe.AuthenticAMD group=sys \
     mode=0755
 $(i386_ONLY)file path=usr/kernel/pcbe/$(ARCH64)/pcbe.GenuineIntel.15 group=sys \
