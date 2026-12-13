@@ -4618,6 +4618,28 @@ nvme_init(nvme_t *nvme)
 	nvme_put64(nvme, NVME_REG_ASQ, asq);
 	nvme_put64(nvme, NVME_REG_ACQ, acq);
 
+	/*
+	 * Set up initial interrupt for admin queue.
+	 *
+	 * This must happen before the controller is enabled: a controller may
+	 * decide at enable time how the admin completion queue signals
+	 * completions.  QEMU's NVMe device only marks the admin queue's MSI-X
+	 * vector as in use if MSI-X is already enabled when the queue is
+	 * created (at CC.EN), and silently drops notifications on vectors that
+	 * aren't in use, so with interrupts set up afterwards no admin command
+	 * ever completes by interrupt.
+	 */
+	if ((nvme_setup_interrupts(nvme, DDI_INTR_TYPE_MSIX, 1)
+	    != DDI_SUCCESS) &&
+	    (nvme_setup_interrupts(nvme, DDI_INTR_TYPE_MSI, 1)
+	    != DDI_SUCCESS) &&
+	    (nvme_setup_interrupts(nvme, DDI_INTR_TYPE_FIXED, 1)
+	    != DDI_SUCCESS)) {
+		dev_err(nvme->n_dip, CE_WARN,
+		    "!failed to set up initial interrupt");
+		goto fail;
+	}
+
 	cc.b.cc_ams = 0;	/* use Round-Robin arbitration */
 	cc.b.cc_css = 0;	/* use NVM command set */
 	cc.b.cc_mps = nvme->n_pageshift - 12;
@@ -4664,20 +4686,6 @@ nvme_init(nvme_t *nvme)
 	 * that later when we know the true abort command limit.
 	 */
 	sema_init(&nvme->n_abort_sema, 1, NULL, SEMA_DRIVER, NULL);
-
-	/*
-	 * Set up initial interrupt for admin queue.
-	 */
-	if ((nvme_setup_interrupts(nvme, DDI_INTR_TYPE_MSIX, 1)
-	    != DDI_SUCCESS) &&
-	    (nvme_setup_interrupts(nvme, DDI_INTR_TYPE_MSI, 1)
-	    != DDI_SUCCESS) &&
-	    (nvme_setup_interrupts(nvme, DDI_INTR_TYPE_FIXED, 1)
-	    != DDI_SUCCESS)) {
-		dev_err(nvme->n_dip, CE_WARN,
-		    "!failed to set up initial interrupt");
-		goto fail;
-	}
 
 	/*
 	 * Initialize the failure status we should use if we mark the controller
