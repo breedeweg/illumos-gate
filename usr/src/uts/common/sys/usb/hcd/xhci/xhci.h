@@ -787,6 +787,7 @@ extern void xhci_command_fini(xhci_command_t *);
 extern int xhci_command_enable_slot(xhci_t *, uint8_t *);
 extern int xhci_command_disable_slot(xhci_t *, uint8_t);
 extern int xhci_command_set_address(xhci_t *, xhci_device_t *, boolean_t);
+extern int xhci_command_reset_device(xhci_t *, xhci_device_t *);
 extern int xhci_command_configure_endpoint(xhci_t *, xhci_device_t *);
 extern int xhci_command_evaluate_context(xhci_t *, xhci_device_t *);
 extern int xhci_command_reset_endpoint(xhci_t *, xhci_device_t *,

@@ -580,6 +580,56 @@ done:
 	return (ret);
 }
 
+/*
+ * Tell the controller that the device in this slot has been reset on the bus.
+ * The slot goes back to the Default state and every endpoint but the default
+ * control endpoint is disabled. See xHCI 1.2 / 4.6.11.
+ */
+int
+xhci_command_reset_device(xhci_t *xhcip, xhci_device_t *xd)
+{
+	int ret, code;
+	xhci_command_t co;
+
+	VERIFY(xhcip != NULL);
+	VERIFY(xd != NULL);
+
+	xhci_command_init(&co);
+	co.xco_req.trb_addr = LE_64(0);
+	co.xco_req.trb_status = LE_32(0);
+	co.xco_req.trb_flags = LE_32(XHCI_CMD_RESET_DEV |
+	    XHCI_TRB_SET_SLOT(xd->xd_slot));
+
+	ret = xhci_command_submit(xhcip, &co);
+	if (ret != 0)
+		goto done;
+
+	code = XHCI_TRB_GET_CODE(co.xco_res.trb_status);
+	switch (code) {
+	case XHCI_CODE_SUCCESS:
+		ret = USB_SUCCESS;
+		break;
+	case XHCI_CODE_CMD_ABORTED:
+		ret = USB_CR_TIMEOUT;
+		break;
+	case XHCI_CODE_CONTEXT_STATE:
+		/*
+		 * The slot was already in the Default state.
+		 */
+		ret = USB_INVALID_CONTEXT;
+		break;
+	default:
+		ret = USB_HC_HARDWARE_ERROR;
+		xhci_log(xhcip, "!unexpected error (%d) when resetting "
+		    "device in slot %u", code, xd->xd_slot);
+		break;
+	}
+
+done:
+	xhci_command_fini(&co);
+	return (ret);
+}
+
 int
 xhci_command_configure_endpoint(xhci_t *xhcip, xhci_device_t *xd)
 {
