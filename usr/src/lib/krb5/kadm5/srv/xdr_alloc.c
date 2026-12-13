@@ -69,6 +69,10 @@ static void	xdralloc_destroy();
 static bool_t	xdralloc_notsup_getlong();
 static bool_t	xdralloc_notsup_getbytes();
 static bool_t	xdralloc_notsup_setpos();
+#if defined(_LP64)
+static bool_t	xdralloc_notsup_getint32(XDR *, int32_t *);
+static bool_t	xdralloc_putint32(XDR *, int32_t *);
+#endif
 static struct	xdr_ops xdralloc_ops = {
      xdralloc_notsup_getlong,
      xdralloc_putlong,
@@ -78,6 +82,15 @@ static struct	xdr_ops xdralloc_ops = {
      xdralloc_notsup_setpos,
      xdralloc_inline,
      xdralloc_destroy,
+     NULL,			/* x_control */
+#if defined(_LP64)
+     /*
+      * On LP64, xdr_int() and friends use these, not x_putlong: without
+      * them every int written through this stream called NULL.
+      */
+     xdralloc_notsup_getint32,
+     xdralloc_putint32,
+#endif
 };
 
 /*
@@ -127,6 +140,29 @@ static bool_t xdralloc_putlong(
 	  return FALSE;
      return (TRUE);
 }
+
+
+#if defined(_LP64)
+static bool_t xdralloc_notsup_getint32(
+     XDR *xdrs,
+     int32_t *ip)
+{
+     return FALSE;
+}
+
+static bool_t xdralloc_putint32(
+     XDR *xdrs,
+     int32_t *ip)
+{
+     int32_t l = htonl((uint32_t) *ip);
+
+     if (DynInsert((DynObject) xdrs->x_private,
+		   DynSize((DynObject) xdrs->x_private), &l,
+		   sizeof (int32_t)) != DYN_OK)
+	  return FALSE;
+     return (TRUE);
+}
+#endif
 
 
 static bool_t xdralloc_notsup_getbytes(
