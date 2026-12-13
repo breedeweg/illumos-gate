@@ -92,6 +92,7 @@ COMMON_SUBDIRS=	\
 	connstat	\
 	consadm		\
 	coreadm		\
+	cpc		\
 	cpio		\
 	cron		\
 	crypt		\
@@ -466,7 +467,6 @@ $(ENABLE_JAVA)COMMON_SUBDIRS += $(JAVA_SUBDIRS)
 # powertop - not ported
 # rmformat - not ported (or useful?)
 #
-# cpc - not ported (nor libcpc)
 # csh - not 64bit clean
 # eqn - not 64bit clean
 # gss - not 64bit clean
@@ -484,7 +484,6 @@ $(ENABLE_JAVA)COMMON_SUBDIRS += $(JAVA_SUBDIRS)
 $(NOT_AARCH64_BLD)COMMON_SUBDIRS +=	\
 	abi		\
 	bnu		\
-	cpc		\
 	csh		\
 	eqn		\
 	gss		\
