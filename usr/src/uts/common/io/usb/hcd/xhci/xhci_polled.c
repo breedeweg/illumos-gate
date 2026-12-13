@@ -150,7 +150,7 @@ xhci_polled_endpoint_transfer(xhci_polled_t *xhci_polledp, xhci_endpoint_t *xep,
 	if (!xt->xt_data_tohost)
 		return (USB_SUCCESS);
 
-	if (xt->xt_short != 0)
+	if (xt->xt_is_short)
 		return (USB_CR_DATA_UNDERRUN);
 
 	if (xhci_transfer_sync(xhcip, xt, DDI_DMA_SYNC_FORCPU) != DDI_FM_OK) {
@@ -172,6 +172,7 @@ xhci_polled_endpoint_transfer(xhci_polled_t *xhci_polledp, xhci_endpoint_t *xep,
 	rem = list_remove_head(&xep->xep_transfers);
 	VERIFY3P(rem, ==, xt);
 
+	xt->xt_is_short = B_FALSE;
 	xt->xt_short = 0;
 	xt->xt_cr = USB_CR_OK;
 

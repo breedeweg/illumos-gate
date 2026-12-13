@@ -1245,6 +1245,7 @@ xhci_endpoint_reschedule_periodic(xhci_t *xhcip, xhci_device_t *xd,
 
 	ASSERT3U(xpp->xpp_tsize, >, 0);
 
+	xt->xt_is_short = B_FALSE;
 	xt->xt_short = 0;
 	xt->xt_cr = USB_CR_OK;
 
@@ -1341,6 +1342,7 @@ xhci_endpoint_control_callback(xhci_t *xhcip, xhci_device_t *xd,
 		 * size.
 		 */
 		remain = XHCI_TRB_REMAIN(LE_32(trb->trb_status));
+		xt->xt_is_short = B_TRUE;
 		xt->xt_short = xt->xt_buffer.xdb_len - remain;
 		mutex_exit(&xhcip->xhci_lock);
 		return (B_TRUE);
@@ -1349,11 +1351,12 @@ xhci_endpoint_control_callback(xhci_t *xhcip, xhci_device_t *xd,
 	/*
 	 * Okay, this is a status stage trb that's in good health. We should
 	 * finally go ahead, sync data and try and finally do the callback. If
-	 * we have short data, then xt->xt_short will be non-zero.
+	 * we have short data, xt->xt_is_short is set and xt->xt_short holds the
+	 * length received, which may be zero.
 	 */
 	if (xt->xt_data_tohost == B_TRUE) {
 		size_t len;
-		if (xt->xt_short != 0) {
+		if (xt->xt_is_short) {
 			len = xt->xt_short;
 		} else {
 			len = xt->xt_buffer.xdb_len;
@@ -1475,7 +1478,16 @@ xhci_endpoint_norm_callback(xhci_t *xhcip, xhci_device_t *xd,
 		uint_t residue;
 		residue = XHCI_TRB_REMAIN(LE_32(trb->trb_status));
 
+		/*
+		 * A zero-length packet gives a short transfer of length
+		 * zero, so xt_short alone can't tell it from a full one.
+		 */
+		xt->xt_is_short = B_TRUE;
 		if (xep->xep_type == USB_EP_ATTR_BULK) {
+			/*
+			 * The event is for the Event Data TRB, whose length
+			 * field is the number of bytes transferred.
+			 */
 			VERIFY3U(XHCI_TRB_GET_ED(LE_32(trb->trb_flags)), !=, 0);
 			xt->xt_short = residue;
 		} else {
@@ -1521,7 +1533,7 @@ xhci_endpoint_norm_callback(xhci_t *xhcip, xhci_device_t *xd,
 
 	if (xt->xt_data_tohost == B_TRUE) {
 		size_t len;
-		if (xt->xt_short != 0) {
+		if (xt->xt_is_short) {
 			if (!(attrs & USB_ATTRS_SHORT_XFER_OK)) {
 				cr = USB_CR_DATA_UNDERRUN;
 				goto out;

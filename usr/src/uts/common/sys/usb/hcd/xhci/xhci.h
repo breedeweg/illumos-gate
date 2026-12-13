@@ -332,6 +332,7 @@ typedef struct xhci_transfer {
 	hrtime_t		xt_sched_time;
 	xhci_dma_buffer_t	xt_buffer;
 	uint_t			xt_ntrbs;
+	boolean_t		xt_is_short;
 	uint_t			xt_short;
 	uint_t			xt_timeout;
 	usb_cr_t		xt_cr;
