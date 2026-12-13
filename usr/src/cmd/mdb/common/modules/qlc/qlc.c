@@ -401,6 +401,8 @@ qlclinks_dcmd(uintptr_t addr, uint_t flags, int argc, const mdb_arg_t *argv)
  *
  */
 /*ARGSUSED*/
+#define	FWVERLEN	50
+
 static int
 qlcver_dcmd(uintptr_t addr, uint_t flags, int argc, const mdb_arg_t *argv)
 {
@@ -424,7 +426,7 @@ qlcver_dcmd(uintptr_t addr, uint_t flags, int argc, const mdb_arg_t *argv)
 	mdb_printf("qlc mdb library compiled with %s version: %s\n",
 	    QL_NAME, QL_VERSION);
 
-	if ((fwverptr = (uint8_t *)(mdb_alloc(50, UM_SLEEP))) == NULL) {
+	if ((fwverptr = (uint8_t *)(mdb_alloc(FWVERLEN, UM_SLEEP))) == NULL) {
 		mdb_warn("unable to alloc fwverptr\n");
 		return (DCMD_OK);
 	}
@@ -453,10 +455,14 @@ qlcver_dcmd(uintptr_t addr, uint_t flags, int argc, const mdb_arg_t *argv)
 
 		for (fwt = &fw_table[0]; fwt->fw_class; fwt++) {
 
-			if (mdb_vread(fwverptr, sizeof (void *),
+			/*
+			 * Read the whole string: reading sizeof (void *) bytes
+			 * left versions of 8 or more characters unterminated.
+			 */
+			if (mdb_readstr((char *)fwverptr, FWVERLEN,
 			    (uintptr_t)fwt->fw_version) == -1) {
 				mdb_warn("unable to read fwverptr\n");
-				mdb_free(fwverptr, sizeof (void *));
+				mdb_free(fwverptr, FWVERLEN);
 				mdb_free(qlstate, sizeof (ql_adapter_state_t));
 				return (DCMD_OK);
 			}
@@ -508,7 +514,7 @@ qlcver_dcmd(uintptr_t addr, uint_t flags, int argc, const mdb_arg_t *argv)
 		}
 
 		mdb_free(qlstate, sizeof (ql_adapter_state_t));
-		mdb_free(fwverptr, sizeof (void *));
+		mdb_free(fwverptr, FWVERLEN);
 	}
 
 	return (DCMD_OK);
