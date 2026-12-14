@@ -135,6 +135,8 @@ ASSYM_DEPS +=		\
 #
 #	Driver modules
 #
+SDT_OBJS += sdt.o
+
 CMLB_OBJS += cmlb.o
 SD_OBJS += sd.o sd_xbuf.o
 

@@ -53,6 +53,15 @@ extern "C" {
 
 typedef uint8_t sdt_instr_t;
 #else
+#if defined(__aarch64__)
+/*
+ * krtld replaces a "bl __dtrace_probe_*" with a nop and a tail call
+ * ("b __dtrace_probe_*") with a ret.
+ */
+#define	SDT_NOP		0xd503201f
+#define	SDT_RET		0xd65f03c0
+#endif
+
 typedef uint32_t sdt_instr_t;
 #endif
 

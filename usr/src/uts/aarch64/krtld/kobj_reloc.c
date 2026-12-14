@@ -45,8 +45,6 @@
 
 #include "reloc.h"
 
-#define	SDT_NOP		0xd503201f
-
 /*
  * XXXARM: As in machrel.aarch64.c, there's probably constants for this
  * somewhere
@@ -67,7 +65,8 @@ sdt_write_instruction(sdt_instr_t *inst, sdt_instr_t val)
 }
 
 static int
-sdt_reloc_resolve(struct module *mp, char *symname, uint8_t *instr)
+sdt_reloc_resolve(struct module *mp, char *symname, uint8_t *instr,
+    uint_t rtype)
 {
 	sdt_probedesc_t *sdp;
 
@@ -77,7 +76,9 @@ sdt_reloc_resolve(struct module *mp, char *symname, uint8_t *instr)
 	 * surprise.)  The SDT mechanism works by replacing calls to the
 	 * undefined routine __dtrace_probe_[name] with nop instructions.
 	 * The relocations are logged, and SDT itself will later patch the
-	 * running binary appropriately.
+	 * running binary appropriately.  A call ("bl") becomes a nop; a tail
+	 * call ("b", R_AARCH64_JUMP26) becomes a ret, so that a disabled probe
+	 * still returns to the caller of the function that made the tail call.
 	 */
 	if (strncmp(symname, sdt_prefix, strlen(sdt_prefix)) != 0)
 		return (1);
@@ -92,7 +93,8 @@ sdt_reloc_resolve(struct module *mp, char *symname, uint8_t *instr)
 	sdp->sdpd_next = mp->sdt_probes;
 	mp->sdt_probes = sdp;
 
-	sdt_write_instruction((sdt_instr_t *)instr, SDT_NOP);
+	sdt_write_instruction((sdt_instr_t *)instr,
+	    rtype == R_AARCH64_JUMP26 ? SDT_RET : SDT_NOP);
 
 	return (0);
 }
@@ -195,7 +197,9 @@ do_relocate(struct module *mp, char *reltbl, int nreloc,
 				 * if it's a probe site, and fix it up if so.
 				 */
 				if (symref->st_shndx == SHN_UNDEF &&
-				    sdt_reloc_resolve(mp, mp->strings + symref->st_name, (uint8_t *)off) == 0)
+				    sdt_reloc_resolve(mp,
+				    mp->strings + symref->st_name,
+				    (uint8_t *)off, rtype) == 0)
 					continue;
 
 				/*
