@@ -83,6 +83,9 @@ static dtrace_provider_id_t profile_id;
 #define	PROF_ARTIFICIAL_FRAMES	3
 #endif
 #endif
+#ifdef __aarch64__
+#define	PROF_ARTIFICIAL_FRAMES	9
+#endif
 #endif
 
 #define	PROF_NAMELEN		15
