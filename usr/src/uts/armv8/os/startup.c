@@ -1327,8 +1327,15 @@ kvm_init(void)
 	(void) seg_attach(&kas, (caddr_t)valloc_base, valloc_sz, &kvalloc);
 	(void) segkmem_create(&kvalloc);
 
+	/*
+	 * Without a core heap, kernelheap_init() carves the module text arena
+	 * (heaptext) out of the top of the heap: it lowered ekernelheap by
+	 * HEAPTEXT_SIZE.  kvseg covers module text too, as segkmem_dump()
+	 * expects in that case; otherwise as_pagelock() on module text
+	 * (hot_patch_kernel_text() does that) finds no segment.
+	 */
 	(void) seg_attach(&kas, kernelheap,
-	    ekernelheap - kernelheap, &kvseg);
+	    ekernelheap + HEAPTEXT_SIZE - kernelheap, &kvseg);
 	(void) segkmem_create(&kvseg);
 
 	if (segziosize > 0) {

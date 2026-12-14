@@ -61,6 +61,7 @@
 #include <vm/hat_aarch64.h>
 #include <sys/frame.h>
 #include <sys/dtrace.h>
+#include <sys/sdt.h>
 #include <sys/x_call.h>
 #include <sys/xc_levels.h>
 #include <sys/spl.h>
@@ -806,6 +807,8 @@ trap(uint16_t ec, uint64_t esr, caddr_t addr, struct regs *rp)
 			lwp->lwp_pcb.pcb_flags &= ~(NORMAL_STEP|WATCH_STEP);
 			lwp->lwp_lastfault = fault;
 			lwp->lwp_lastfaddr = siginfo.si_addr;
+
+			DTRACE_PROC2(fault, int, fault, ksiginfo_t *, &siginfo);
 
 			if (siginfo.si_signo != SIGKILL &&
 			    prismember(&p->p_fltmask, fault) &&
