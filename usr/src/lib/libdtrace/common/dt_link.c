@@ -821,6 +821,7 @@ dt_modtext_x86(dtrace_hdl_t *dtp, char *p, int isenabled, GElf_Rela *rela,
 #define	DT_AARCH64_OP_RET		0xd65f03c0
 #define	DT_AARCH64_OP_CALL26		0x94000000
 #define	DT_AARCH64_OP_JUMP26		0x14000000
+#define	DT_AARCH64_OP_MOV_X0_0		0xd2800000	/* mov x0, #0 */
 
 static int
 dt_modtext_aarch64(dtrace_hdl_t *dtp, char *p, int isenabled, GElf_Rela *rela,
@@ -847,7 +848,10 @@ dt_modtext_aarch64(dtrace_hdl_t *dtp, char *p, int isenabled, GElf_Rela *rela,
 	 * invocation. Check to see if the present instruction sequence matches
 	 * the one we would install below.
 	 */
-	if (ip[0] == DT_AARCH64_OP_NOP || ip[0] == DT_AARCH64_OP_RET)
+	if (!isenabled &&
+	    (ip[0] == DT_AARCH64_OP_NOP || ip[0] == DT_AARCH64_OP_RET))
+		return (0);
+	if (isenabled && ip[0] == DT_AARCH64_OP_MOV_X0_0)
 		return (0);
 
 	/*
@@ -859,10 +863,23 @@ dt_modtext_aarch64(dtrace_hdl_t *dtp, char *p, int isenabled, GElf_Rela *rela,
 		return (-1);
 	}
 
-	if (ip[0] == DT_AARCH64_OP_CALL26)
+	/*
+	 * An is-enabled site returns 0 while the probe is disabled; the
+	 * kernel puts 1 in x0 instead when it's enabled.  A tail call to
+	 * one would need "mov x0, #0; ret" in the space of one instruction.
+	 */
+	if (isenabled) {
+		if (ip[0] != DT_AARCH64_OP_CALL26) {
+			dt_dprintf("found a tail call to an is-enabled "
+			    "function at %llx\n", (u_longlong_t)rela->r_offset);
+			return (-1);
+		}
+		ip[0] = DT_AARCH64_OP_MOV_X0_0;
+	} else if (ip[0] == DT_AARCH64_OP_CALL26) {
 		ip[0] = DT_AARCH64_OP_NOP;
-	else
+	} else {
 		ip[0] = DT_AARCH64_OP_RET;
+	}
 
 	return (0);
 }
