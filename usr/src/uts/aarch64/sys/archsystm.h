@@ -77,6 +77,8 @@ extern void hrtime_init(void);
 
 extern void reset(void) __NORETURN;
 
+extern void hot_patch_kernel_text_stopped(caddr_t, uint32_t);
+
 #define	BLOCKZEROALIGN (4 * sizeof (void *))
 
 /*

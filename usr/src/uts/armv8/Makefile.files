@@ -57,6 +57,7 @@ CORE_OBJS +=			\
 	machdep.o		\
 	trap.o			\
 	mp_machdep.o		\
+	hot_patch.o		\
 	pg_plat.o		\
 	mp_startup.o		\
 	startup.o		\
