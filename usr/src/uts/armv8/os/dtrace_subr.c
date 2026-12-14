@@ -245,12 +245,20 @@ dtrace_user_probe(struct regs *rp, int trapno)
 	tsignal(curthread, SIGSYS);
 }
 
+/*
+ * fasttrap executes a traced instruction out of line in two words below the
+ * thread pointer: the instruction at t_dtrace_scrpc, then "svc #T_DTRACE_RET"
+ * (see uts/aarch64/dtrace/fasttrap_isa.c).  There is no separate copy for
+ * the AST case as on x86, so t_dtrace_astpc is the same address, and
+ * t_dtrace_step is always set: the svc always brings the thread back.
+ */
+#define	DTRACE_SCRATCH_SIZE	(2 * sizeof (uint32_t))
+
 void
 dtrace_safe_synchronous_signal(void)
 {
 	kthread_t *t = curthread;
 	struct regs *rp = lwptoregs(ttolwp(t));
-	size_t isz = t->t_dtrace_npc - t->t_dtrace_pc;
 
 	ASSERT(t->t_dtrace_on);
 
@@ -261,10 +269,9 @@ dtrace_safe_synchronous_signal(void)
 	 * original value and turn off the flags.
 	 */
 	if (rp->r_pc < t->t_dtrace_scrpc ||
-	    rp->r_pc > t->t_dtrace_astpc + isz) {
+	    rp->r_pc >= t->t_dtrace_scrpc + DTRACE_SCRATCH_SIZE) {
 		t->t_dtrace_ft = 0;
-	} else if (rp->r_pc == t->t_dtrace_scrpc ||
-	    rp->r_pc == t->t_dtrace_astpc) {
+	} else if (rp->r_pc == t->t_dtrace_scrpc) {
 		rp->r_pc = t->t_dtrace_pc;
 		t->t_dtrace_ft = 0;
 	}
@@ -275,7 +282,6 @@ dtrace_safe_defer_signal(void)
 {
 	kthread_t *t = curthread;
 	struct regs *rp = lwptoregs(ttolwp(t));
-	size_t isz = t->t_dtrace_npc - t->t_dtrace_pc;
 
 	ASSERT(t->t_dtrace_on);
 
@@ -284,35 +290,16 @@ dtrace_safe_defer_signal(void)
 	 * tracing user instructions so turn off the flags.
 	 */
 	if (rp->r_pc < t->t_dtrace_scrpc ||
-	    rp->r_pc > t->t_dtrace_astpc + isz) {
+	    rp->r_pc >= t->t_dtrace_scrpc + DTRACE_SCRATCH_SIZE) {
 		t->t_dtrace_ft = 0;
 		return (0);
 	}
 
 	/*
-	 * If we've executed the original instruction, but haven't performed
-	 * the jmp back to t->t_dtrace_npc or the clean up of any registers
-	 * used to emulate %rip-relative instructions in 64-bit mode, do that
-	 * here and take the signal right away. We detect this condition by
-	 * seeing if the program counter is the range [scrpc + isz, astpc).
+	 * Either the copied instruction or the svc after it is next, and the
+	 * svc will bring us back into the kernel: defer the signal until then.
 	 */
-	if (t->t_dtrace_astpc - rp->r_pc <
-	    t->t_dtrace_astpc - t->t_dtrace_scrpc - isz) {
-		rp->r_pc = t->t_dtrace_npc;
-		t->t_dtrace_ft = 0;
-		return (0);
-	}
-
-	/*
-	 * Otherwise, make sure we'll return to the kernel after executing
-	 * the copied out instruction and defer the signal.
-	 */
-	if (!t->t_dtrace_step) {
-		ASSERT(rp->r_pc < t->t_dtrace_astpc);
-		rp->r_pc += t->t_dtrace_astpc - t->t_dtrace_scrpc;
-		t->t_dtrace_step = 1;
-	}
-
+	ASSERT(t->t_dtrace_step);
 	t->t_dtrace_ast = 1;
 
 	return (1);
