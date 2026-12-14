@@ -320,11 +320,13 @@ pctx_set_events(pctx_t *pctx, ...)
 	if ((uintptr_t)pctx->fork != (uintptr_t)default_void) {
 		(void) Psysexit(pctx->Pr, SYS_vfork, 1);
 		(void) Psysexit(pctx->Pr, SYS_forksys, 1);
+		(void) Psysexit(pctx->Pr, SYS_spawn, 1);
 		if (Psetflags(pctx->Pr, PR_FORK) == -1)
 			error = -1;
 	} else {
 		(void) Psysexit(pctx->Pr, SYS_vfork, 0);
 		(void) Psysexit(pctx->Pr, SYS_forksys, 0);
+		(void) Psysexit(pctx->Pr, SYS_spawn, 0);
 		if (Punsetflags(pctx->Pr, PR_FORK) == -1)
 			error = -1;
 	}
@@ -756,6 +758,7 @@ checkstate:
 				break;
 			case SYS_vfork:
 			case SYS_forksys:
+			case SYS_spawn:
 				if (pstatus->pr_lwp.pr_errno)
 					break;
 				(void) fflush(NULL);
