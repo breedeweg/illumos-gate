@@ -488,9 +488,14 @@ rw_exit(krwlock_t *lp)
 
 /*
  * expects x0=lockstat event, x1=lock, x2=curthread()
+ *
+ * The patch point branches here with the caller's return address still in
+ * x30, so this frame record is what puts the caller of mutex_enter() and
+ * the others in stack(): x29 has to point at it.
  */
 	ENTRY(lockstat_wrapper)
 	stp	x29, x30, [sp, #-(8*2)]!
+	mov	x29, sp
 	ldrb	w9, [x2, #T_LOCKSTAT]
 	add	w9, w9, #1
 	strb	w9, [x2, #T_LOCKSTAT]
@@ -518,6 +523,7 @@ rw_exit(krwlock_t *lp)
  */
 	ENTRY(lockstat_wrapper_arg0)
 	stp	x29, x30, [sp, #-(8*2)]!
+	mov	x29, sp
 	ldrb	w9, [x3, #T_LOCKSTAT]
 	add	w9, w9, #1
 	strb	w9, [x3, #T_LOCKSTAT]
@@ -580,6 +586,7 @@ rw_exit(krwlock_t *lp)
 
 	ENTRY(lockstat_hotpatch_probe)
 	stp	x29, x30, [sp, #-(8*4)]!
+	mov	x29, sp
 	str	x19, [sp, #16]
 	mov	w19, w0
 	HOT_PATCH_MATCH(.lock_try_lockstat_patch_point, LS_LOCK_TRY_ACQUIRE, w19)
