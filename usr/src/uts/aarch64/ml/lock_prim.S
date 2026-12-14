@@ -114,6 +114,7 @@ ulock_clear(lock_t *lp)
 	mov	x1, x0
 	eor	w0, w3, w2
 .lock_try_lockstat_patch_point:
+	nop
 	ret
 	cbz	w0, .lock_try_lockstat_fail
 	BR_LOCKSTAT_WRAPPER(x1, LS_LOCK_TRY_ACQUIRE)
@@ -142,6 +143,7 @@ ulock_clear(lock_t *lp)
 	ENTRY(lock_clear)
 	stlrb	wzr, [x0]
 .lock_clear_lockstat_patch_point:
+	nop
 	ret
 	BR_LOCKSTAT_WRAPPER(x0, LS_LOCK_CLEAR_RELEASE)
 	SET_SIZE(lock_clear)
@@ -158,6 +160,7 @@ ulock_clear(lock_t *lp)
 	cbnz	w4, 1b
 	cbnz	w3, .lock_set_miss
 .lock_set_lockstat_patch_point:
+	nop
 	ret
 	BR_LOCKSTAT_WRAPPER(x0, LS_LOCK_SET_ACQUIRE)
 .lock_set_miss:
@@ -210,6 +213,7 @@ lock_set_spl(lock_t *lp, int new_pil, u_short *old_pil_addr)
 	cbnz	w5, .lock_set_spl_miss
 	strh	w3, [x2]
 .lock_set_spl_lockstat_patch_point:
+	nop
 	ret
 	BR_LOCKSTAT_WRAPPER(x0, LS_LOCK_SET_SPL_ACQUIRE)
 .lock_set_spl_miss:
@@ -243,6 +247,7 @@ lock_clear_splx(lock_t *lp, int s)
 	bl	splx
 	ldp	x0, x30, [sp], #(8*2)
 .lock_clear_splx_lockstat_patch_point:
+	nop
 	ret
 	BR_LOCKSTAT_WRAPPER(x0, LS_LOCK_CLEAR_SPLX_RELEASE)
 	SET_SIZE(lock_clear_splx)
@@ -302,6 +307,7 @@ mutex_owner_running(mutex_impl_t *lp)
 	stxr	w1, x2, [x0]
 	cbnz	w1, 1b
 .mutex_enter_lockstat_patch_point:
+	nop
 	ret
 	BR_LOCKSTAT_WRAPPER(x0, LS_MUTEX_ENTER_ACQUIRE)
 .mutex_enter_fail:
@@ -318,6 +324,7 @@ mutex_owner_running(mutex_impl_t *lp)
 	mov	x1, x0
 	mov	x0, #1
 .mutex_tryenter_lockstat_patch_point:
+	nop
 	ret
 	BR_LOCKSTAT_WRAPPER(x1, LS_MUTEX_ENTER_ACQUIRE)
 .mutex_tryenter_fail:
@@ -347,6 +354,7 @@ mutex_owner_running(mutex_impl_t *lp)
 	stlxr	w2, xzr, [x0]
 	cbnz	w2, 1b
 .mutex_exit_lockstat_patch_point:
+	nop
 	ret
 	BR_LOCKSTAT_WRAPPER(x0, LS_MUTEX_EXIT_RELEASE)
 .mutex_exit_fail:
@@ -413,6 +421,7 @@ rw_exit(krwlock_t *lp)
 	stxr	w4, x2, [x0]			/* Install new rw_wwwh */
 	cbnz	w4, 1b
 .rw_read_enter_lockstat_patch_point:
+	nop
 	ret
 	BR_LOCKSTAT_WRAPPER_ARG0(x0, LS_RW_ENTER_ACQUIRE, RW_READER)
 
@@ -424,6 +433,7 @@ rw_exit(krwlock_t *lp)
 	stxr	w4, x2, [x0]		/* Install writer lock */
 	cbnz	w4, 1b
 .rw_write_enter_lockstat_patch_point:
+	nop
 	ret
 	BR_LOCKSTAT_WRAPPER_ARG0(x0, LS_RW_ENTER_ACQUIRE, RW_WRITER)
 .rw_enter_sleep:
@@ -445,6 +455,7 @@ rw_exit(krwlock_t *lp)
 	stlxr	w2, x1, [x0]		/* Install new lock value */
 	cbnz	w2, 1b
 .rw_read_exit_lockstat_patch_point:
+	nop
 	ret
 	BR_LOCKSTAT_WRAPPER_ARG0(x0, LS_RW_EXIT_RELEASE, RW_READER)
 
@@ -470,6 +481,7 @@ rw_exit(krwlock_t *lp)
 	stlxr	w2, xzr, [x0]		/* Install new lock value */
 	cbnz	w2, 1b			/* Retry when fails */
 .rw_write_exit_lockstat_patch_point:
+	nop
 	ret
 	BR_LOCKSTAT_WRAPPER_ARG0(x0, LS_RW_EXIT_RELEASE, RW_WRITER)
 	SET_SIZE(rw_exit)
@@ -534,12 +546,20 @@ rw_exit(krwlock_t *lp)
  * lockstat_hotpatch_probe(int ls_probe)
  *
  * Given a lockstat probe identifier, hotpatch any associated lockstat
- * primitive routine(s) so they fall through into the lockstat_probe() call (if
+ * primitive routine(s) so they branch into the lockstat_probe() call (if
  * the probe is enabled) or return normally (when the probe is disabled).
+ *
+ * Each patch point is a nop followed by a ret, and the lockstat code follows
+ * the ret.  Enabling the probe replaces the nop with "b .+8", which skips the
+ * ret; disabling it puts the nop back.  Other CPUs may be executing the patch
+ * point while it changes, and the architecture only allows that when both the
+ * old and the new instruction are one of B, BL, BRK, NOP, ISB, SVC, HVC or SMC
+ * (concurrent modification and execution of instructions), so the patched
+ * instruction must never be the ret itself.
  */
 
-#define	RET			0xd65f03c0
 #define	NOP			0xd503201f
+#define	B_SKIP_RET		0x14000002	/* b .+8 */
 
 #define	HOT_PATCH_MATCH(label, event, reg)			\
 	ldr	w0, =(event);					\
@@ -549,9 +569,9 @@ rw_exit(krwlock_t *lp)
 	ldr	w1, =((event) * 4);				\
 	ldr	w0, [x0, x1];	/* r0 = lockstat_probemap[event] */ \
 	cbnz	w0, 1f;						\
-	ldr	w1, =RET;					\
+	ldr	w1, =NOP;					\
 	b	2f;						\
-1:	ldr	w1, =NOP;					\
+1:	ldr	w1, =B_SKIP_RET;				\
 2:;								\
 	ldr	x0, =label;	/* r0 = Address to be patched */ \
 	mov	w2, #4;			/* r2 = 4 (instruction size) */	\
