@@ -497,9 +497,9 @@ fcnname##_info:								\
  * Stubs for fifofs
  */
 	MODULE(fifofs,fs);
-	STUB(fifofs, fifovp,		0);
-	STUB(fifofs, fifo_getinfo,	0);
-	STUB(fifofs, fifo_vfastoff,	0);
+	NO_UNLOAD_STUB(fifofs, fifovp,		nomod_zero);
+	NO_UNLOAD_STUB(fifofs, fifo_getinfo,	nomod_zero);
+	NO_UNLOAD_STUB(fifofs, fifo_vfastoff,	nomod_zero);
 	END_MODULE(fifofs);
 
 /*
@@ -607,43 +607,43 @@ fcnname##_info:								\
  * Stubs for accounting.
  */
 	MODULE(sysacct,sys);
-	WSTUB(sysacct, acct,		nomod_zero);
-	WSTUB(sysacct, acct_fs_in_use,	nomod_zero);
+	NO_UNLOAD_WSTUB(sysacct, acct,		nomod_zero);
+	NO_UNLOAD_WSTUB(sysacct, acct_fs_in_use,	nomod_zero);
 	END_MODULE(sysacct);
 
 /*
  * Stubs for semaphore routines. sem.c
  */
 	MODULE(semsys,sys);
-	WSTUB(semsys, semexit,		nomod_zero);
+	NO_UNLOAD_WSTUB(semsys, semexit,		nomod_zero);
 	END_MODULE(semsys);
 
 /*
  * Stubs for shmem routines. shm.c
  */
 	MODULE(shmsys,sys);
-	WSTUB(shmsys, shmexit,		nomod_zero);
-	WSTUB(shmsys, shmfork,		nomod_zero);
-	WSTUB(shmsys, shmgetid,		nomod_minus_one);
+	NO_UNLOAD_WSTUB(shmsys, shmexit,		nomod_zero);
+	NO_UNLOAD_WSTUB(shmsys, shmfork,		nomod_zero);
+	NO_UNLOAD_WSTUB(shmsys, shmgetid,		nomod_minus_one);
 	END_MODULE(shmsys);
 
 /*
  * Stubs for doors
  */
 	MODULE(doorfs,sys);
-	WSTUB(doorfs, door_slam,			nomod_zero);
-	WSTUB(doorfs, door_exit,			nomod_zero);
-	WSTUB(doorfs, door_revoke_all,			nomod_zero);
-	WSTUB(doorfs, door_fork,			nomod_zero);
+	NO_UNLOAD_WSTUB(doorfs, door_slam,			nomod_zero);
+	NO_UNLOAD_WSTUB(doorfs, door_exit,			nomod_zero);
+	NO_UNLOAD_WSTUB(doorfs, door_revoke_all,			nomod_zero);
+	NO_UNLOAD_WSTUB(doorfs, door_fork,			nomod_zero);
 	NO_UNLOAD_STUB(doorfs, door_upcall,		nomod_einval);
 	NO_UNLOAD_STUB(doorfs, door_ki_create,		nomod_einval);
 	NO_UNLOAD_STUB(doorfs, door_ki_open,		nomod_einval);
 	NO_UNLOAD_STUB(doorfs, door_ki_lookup,		nomod_zero);
-	WSTUB(doorfs, door_ki_upcall,			nomod_einval);
-	WSTUB(doorfs, door_ki_upcall_limited,		nomod_einval);
-	WSTUB(doorfs, door_ki_hold,			nomod_zero);
-	WSTUB(doorfs, door_ki_rele,			nomod_zero);
-	WSTUB(doorfs, door_ki_info,			nomod_einval);
+	NO_UNLOAD_WSTUB(doorfs, door_ki_upcall,			nomod_einval);
+	NO_UNLOAD_WSTUB(doorfs, door_ki_upcall_limited,		nomod_einval);
+	NO_UNLOAD_WSTUB(doorfs, door_ki_hold,			nomod_zero);
+	NO_UNLOAD_WSTUB(doorfs, door_ki_rele,			nomod_zero);
+	NO_UNLOAD_WSTUB(doorfs, door_ki_info,			nomod_einval);
 	END_MODULE(doorfs);
 
 /*
