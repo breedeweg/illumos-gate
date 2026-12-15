@@ -53,6 +53,7 @@
 #include <sys/atomic.h>
 #include <sys/bitmap.h>
 #include <sys/controlregs.h>
+#include <sys/cpuid.h>
 #include <sys/archsystm.h>
 
 #include <vm/seg_kmem.h>
@@ -312,6 +313,23 @@ mmu_init(void)
 	hole_end = HOLE_END;
 
 	mmu.max_asid = ((read_tcr() & TCR_AS) ? 0xFFFF : 0xFF);
+
+	/*
+	 * With FEAT_HAFDBS the MMU sets the access flag itself (TCR_EL1.HA)
+	 * instead of taking an access flag fault, as x86 sets the referenced
+	 * bit.  Then a page whose access flag hat_pagesync() cleared stays
+	 * readable to whatever cannot take a fault, such as DTrace's no-fault
+	 * loads from user memory.  The HAT changes page table entries with
+	 * compare-and-swap and so already copes with the hardware updating
+	 * them, and a writable entry with the flag set counts as modified
+	 * whether the hardware or hat_page_fault() set it.  The other CPUs
+	 * take this TCR_EL1 in mp_startup, and all must have the same
+	 * features.  arm_features isn't filled in yet, so ask the register.
+	 */
+	if (MMFR1_HAFDBS(read_id_aa64mmfr1()) >= MMFR1_FEAT_HAFDBS_HAFDBS) {
+		write_tcr(read_tcr() | TCR_HA);
+		isb();
+	}
 
 	mmu.num_level = MMU_PAGE_LEVELS;
 	mmu.max_level = mmu.num_level - 1;
