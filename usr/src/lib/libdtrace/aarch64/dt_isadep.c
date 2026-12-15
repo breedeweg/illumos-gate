@@ -126,14 +126,16 @@ dt_pid_create_return_probe(struct ps_prochandle *P, dtrace_hdl_t *dtp,
 			goto is_ret;
 		}
 
-		/* b imm26 */
+		/*
+		 * b imm26: a tail call if it leaves the function.  imm26 counts
+		 * instructions, so the byte offset of the target is four times
+		 * it, from this instruction.
+		 */
 		if ((text[i] & 0xfc000000) == 0x14000000) {
-			uint32_t dst = (text[i] & ((1u << 26) - 1));
-			if (dst & (1u << 25))
-				dst |= 0xfc000000;
-			dst += i * 4;
-			if ((uintptr_t)dst >=
-			    (uintptr_t)symp->st_size)
+			int64_t dst = (int32_t)(text[i] << 6) >> 6;
+
+			dst = dst * 4 + i * 4;
+			if (dst < 0 || dst >= (int64_t)symp->st_size)
 				goto is_ret;
 		}
 
