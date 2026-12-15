@@ -39,8 +39,8 @@ use Cwd 'abs_path';
 
 $PNAME = $0;
 $PNAME =~ s:.*/::;
-$OPTSTR = 'abd:fFghi:jlnqsx:';
-$USAGE = "Usage: $PNAME [-abfFghjlnqs] [-d dir] [-i isa] "
+$OPTSTR = 'abd:fFghi:jlnqst:x:';
+$USAGE = "Usage: $PNAME [-abfFghjlnqs] [-d dir] [-i isa] [-t secs] "
     . "[-x opt[=arg]] [file | dir ...]\n";
 ($MACH = `uname -p`) =~ s/\W*\n//;
 ($PLATFORM = `uname -i`) =~ s/\W*\n//;
@@ -53,6 +53,7 @@ $ksh_path = '/usr/bin/ksh';
 %exceptions = ();
 %results = ();
 $errs = 0;
+$timeout = 600;		# seconds a test may take; -t, 0 for no limit
 
 #
 # If no test files are specified on the command-line, execute a find on "."
@@ -103,6 +104,8 @@ sub usage
 	print "\t -n  execute test suite using dtrace(8) only\n";
 	print "\t -q  set quiet mode (only report errors and summary)\n";
 	print "\t -s  save results files even for tests that pass\n";
+	print "\t -t  fail a test that runs longer than secs seconds " .
+	    "(default $timeout, 0 for no limit)\n";
 	print "\t -x  pass corresponding -x argument to dtrace(8)\n";
 	exit(2);
 }
@@ -173,6 +176,47 @@ sub fail
 	}
 
 	errmsg($msg);
+}
+
+#
+# Wait for the test whose process is $pid, for at most $timeout seconds.
+# Each test runs in a process group of its own (see run_tests), so that on
+# a timeout, or if we are interrupted, everything it started goes with it:
+# a dtrace left behind would keep its probes enabled. Returns 1 if the test
+# timed out, -1 if we could not wait for it, and otherwise 0, with its status
+# in $?.
+#
+sub waitfor
+{
+	my($pid) = @_;
+	my($timedout) = 0;
+	my($r);
+
+	local $SIG{INT} = sub { kill('KILL', -$pid); exit(130); };
+	local $SIG{TERM} = sub { kill('KILL', -$pid); exit(143); };
+
+	eval {
+		local $SIG{ALRM} = sub { die "timeout\n"; };
+		alarm($timeout);
+		$r = waitpid($pid, 0);
+		alarm(0);
+	};
+
+	if ($@ eq "timeout\n") {
+		$timedout = 1;
+		kill('KILL', -$pid);
+		$r = waitpid($pid, 0);
+	} elsif ($@) {
+		alarm(0);
+		die $@;
+	}
+
+	if ($r == -1) {
+		errmsg("ERROR: failed to wait for $file: $!\n");
+		return (-1);
+	}
+
+	return ($timedout);
 }
 
 sub logmsg
@@ -330,6 +374,7 @@ sub run_tests {
 		}
 
 		if ($pid == 0) {
+			setpgrp(0, 0);
 			open(STDIN, '</dev/null');
 			exit(125) unless open(STDOUT, ">$opt_d/$$.out");
 			exit(125) unless open(STDERR, ">$opt_d/$$.err");
@@ -364,14 +409,15 @@ sub run_tests {
 			exit(127);
 		}
 
-		if (waitpid($pid, 0) == -1) {
-			errmsg("ERROR: timed out waiting for $file\n");
-			kill(9, $exe_pid) if ($exe_pid != -1);
-			kill(9, $pid);
+		$waited = waitfor($pid);
+		kill(9, $exe_pid) if ($exe_pid != -1);
+
+		if ($waited != 0) {
+			logmsg("[$pid]\n");
+			fail("timed out after $timeout seconds")
+			    if ($waited > 0);
 			next;
 		}
-
-		kill(9, $exe_pid) if ($exe_pid != -1);
 
 		if ($tag == 0 && $status == $0 && $opt_a) {
 			#
@@ -432,6 +478,7 @@ sub run_tests {
 			}
 
 			if ($pid == 0) {
+				setpgrp(0, 0);
 				open(STDIN, '</dev/null');
 				exit(125) unless open(STDOUT, ">$opt_d/$$.out");
 				exit(125) unless open(STDERR, ">$opt_d/$$.err");
@@ -449,9 +496,10 @@ sub run_tests {
 				exit(127);
 			}
 
-			if (waitpid($pid, 0) == -1) {
-				errmsg("ERROR: timed out waiting for $file\n");
-				kill(9, $pid);
+			if (($waited = waitfor($pid)) != 0) {
+				logmsg("[$pid]\n");
+				fail("timed out after $timeout seconds")
+				    if ($waited > 0);
 				next;
 			}
 		}
@@ -549,6 +597,12 @@ sub run_tests {
 
 die $USAGE unless (getopts($OPTSTR));
 usage() if ($opt_h);
+
+if (defined($opt_t)) {
+	die "$PNAME: -t arg must be a number of seconds\n"
+	    unless ($opt_t =~ /^\d+$/);
+	$timeout = $opt_t;
+}
 
 foreach $arg (@ARGV) {
 	if (-f $arg) {
