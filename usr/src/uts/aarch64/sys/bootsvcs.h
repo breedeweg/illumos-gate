@@ -35,6 +35,12 @@
 extern "C" {
 #endif
 
+/*
+ * Only the kernel, the boot code and kmdb use the boot services. They take a
+ * bool, which not every consumer of this header knows: D (dtrace -C) for one.
+ */
+#if defined(_KERNEL) || defined(_BOOT) || defined(_KMDB)
+
 typedef struct boot_syscalls {
 	int	(*bsvc_getchar)();
 	void	(*bsvc_putchar)(int);
@@ -54,6 +60,8 @@ extern boot_syscalls_t *sysp;
 #define	BSVC_PUTCHAR(sysp, c)		(((sysp)->bsvc_putchar)(c))
 #define	BSVC_ISCHAR(sysp)		(((sysp)->bsvc_ischar)())
 #define	BSVC_RESET(sysp, poff)		(((sysp)->bsvc_reset)(poff))
+
+#endif	/* _KERNEL || _BOOT || _KMDB */
 
 #ifdef	__cplusplus
 }
