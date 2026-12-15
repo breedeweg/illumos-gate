@@ -95,3 +95,7 @@ inline int R_PSR	= 33;
 inline int R_TP		= 34;
 #pragma D binding "1.0" R_TP
 
+inline int R_R0	= R_X0;
+#pragma D binding "1.0" R_R0
+inline int R_R1	= R_X1;
+#pragma D binding "1.0" R_R1

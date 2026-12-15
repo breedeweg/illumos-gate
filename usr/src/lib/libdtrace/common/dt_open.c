@@ -872,6 +872,15 @@ dt_vopen(int version, int flags, int *errp,
 	if ((flags & DTRACE_O_LP64) && (flags & DTRACE_O_ILP32))
 		return (set_open_errno(dtp, errp, EINVAL));
 
+#if defined(__aarch64__)
+	/*
+	 * There is no 32-bit data model on aarch64, so unless told otherwise
+	 * build for LP64: dtrace -G would otherwise make a 32-bit object.
+	 */
+	if ((flags & (DTRACE_O_LP64 | DTRACE_O_ILP32)) == 0)
+		flags |= DTRACE_O_LP64;
+#endif
+
 	if (vector == NULL && arg != NULL)
 		return (set_open_errno(dtp, errp, EINVAL));
 
