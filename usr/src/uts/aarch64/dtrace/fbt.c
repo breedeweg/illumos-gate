@@ -41,6 +41,7 @@
 #include <sys/archsystm.h>
 #include <sys/frame.h>
 #include <sys/privregs.h>
+#include <sys/sdt.h>
 
 /*
  * The aarch64 FBT provider.
@@ -188,6 +189,27 @@ fbt_invop(uintptr_t addr, uintptr_t *stack, uintptr_t x0)
 	}
 
 	return (0);
+}
+
+/*
+ * Is this ret an SDT tail-call site?  krtld turns a tail call to a probe
+ * (b __dtrace_probe_...) into a ret, and that ret is then SDT's patch point.
+ * On x86 the site is a run of nops before the ret, so the two providers use
+ * different instructions; here there is only the one, and an FBT return probe
+ * on it would never fire (SDT claims the breakpoint) and would remove SDT's
+ * breakpoint when disabled.  So such a ret is no return probe.
+ */
+static boolean_t
+fbt_sdt_site(struct module *mp, uint32_t *instr)
+{
+	sdt_probedesc_t *sdpd;
+
+	for (sdpd = mp->sdt_probes; sdpd != NULL; sdpd = sdpd->sdpd_next) {
+		if (sdpd->sdpd_offset == (uintptr_t)instr)
+			return (B_TRUE);
+	}
+
+	return (B_FALSE);
 }
 
 /*
@@ -380,13 +402,14 @@ fbt_provide_module(void *arg, struct modctl *ctl)
 		mp->fbt_nentries++;
 
 		/*
-		 * Every ret in the function is a return probe.  gcc puts
+		 * Every ret in the function is a return probe, but for an SDT
+		 * tail-call site (see fbt_sdt_site()).  gcc puts
 		 * literal pools after the end of a function (its st_size), so
 		 * everything in [st_value, st_value + st_size) is code.
 		 */
 		retfbt = NULL;
 		for (instr = entry + 1; instr < limit; instr++) {
-			if (*instr != FBT_RET)
+			if (*instr != FBT_RET || fbt_sdt_site(mp, instr))
 				continue;
 
 			fbt = kmem_zalloc(sizeof (fbt_probe_t), KM_SLEEP);
