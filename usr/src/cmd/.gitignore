@@ -541,6 +541,8 @@ dtrace/test/cmd/baddof/baddof
 dtrace/test/cmd/badioctl/badioctl
 dtrace/test/cmd/chkargs/*/chkargs
 dtrace/test/cmd/jdtrace/jdtrace
+dtrace/test/tst/aarch64/pid/tst.emulate.exe
+dtrace/test/tst/aarch64/pid/tst.return.exe
 dtrace/test/tst/common/bitfields/tst.bitfields.exe
 dtrace/test/tst/common/io/tst.fds.exe
 dtrace/test/tst/common/ip/msnc.exe
