@@ -343,7 +343,7 @@ const Rel_entry	reloc_table[R_AARCH64_NUM] = {
 	[R_AARCH64_ADR_PREL_PG_HI21_NC] = {0, FLG_RE_NOTSUP, 0, 0, 0}, /* 276 */
 	[R_AARCH64_ADD_ABS_LO12_NC] = {0, FLG_RE_NOTREL, 4, 0, 0},     /* 277 */
 	[R_AARCH64_LDST8_ABS_LO12_NC] = {0, FLG_RE_NOTREL, 4, 0, 0},   /* 278 */
-	[R_AARCH64_TSTBR14] = {0, FLG_RE_NOTSUP, 0, 0, 0},	       /* 279 */
+	[R_AARCH64_TSTBR14] = {0, FLG_RE_PLTREL|FLG_RE_PCREL, 4, 0, 0},        /* 279 */
 	[R_AARCH64_CONDBR19] = {0, FLG_RE_PLTREL|FLG_RE_PCREL, 4, 0, 0},       /* 280 */
 	[281] = {0, FLG_RE_NOTSUP, 0, 0, 0},
 	[R_AARCH64_JUMP26] = { 0, FLG_RE_PCREL | FLG_RE_PLTREL, 4, 0, 0 }, /* 282 */
@@ -1367,6 +1367,23 @@ do_reloc_rtld(Word rtype, uchar_t *off, Xword *value, const char *sym,
 
 		uvalue = *value;
 		uvalue = base | ((uvalue & 0x1ffffc) << 3);
+		base = 0;
+		break;
+
+	/* tbz, tbnz: imm14 at [18:5], a word offset of +/-32KiB */
+	case R_AARCH64_TSTBR14:
+		if (!IS_P2ALIGNED(*value, 4)) {
+			REL_ERR_VALNONALIGN(lml, file, sym, rtype, off);
+			return (0);
+		}
+
+		if (signextend64(*value, 16) != *value) {
+			REL_ERR_NOFIT(lml, file, sym, rtype, *value);
+			return (0);
+		}
+
+		uvalue = *value;
+		uvalue = base | ((uvalue & 0xfffc) << 3);
 		base = 0;
 		break;
 
