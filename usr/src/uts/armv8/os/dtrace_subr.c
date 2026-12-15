@@ -154,9 +154,15 @@ dtrace_sync(void)
 	dtrace_xcall(DTRACE_CPUALL, (dtrace_xcall_t)dtrace_sync_func, NULL);
 }
 
+/*
+ * The user part of the address space is toxic to kernel loads, as on x86:
+ * user memory is reached through copyin and friends, never directly.
+ */
 void
 dtrace_toxic_ranges(void (*func)(uintptr_t base, uintptr_t limit))
 {
+	(*func)(0, _userlimit);
+
 	if (hole_end > hole_start)
 		(*func)((uintptr_t)hole_start, (uintptr_t)hole_end);
 }
