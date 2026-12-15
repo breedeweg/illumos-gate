@@ -35,6 +35,10 @@ cd $DIR
 cat > test.c <<EOF
 #include <unistd.h>
 
+extern void bagnoogle(void);
+extern void stalloogle(void);
+extern void cockoogle(void);
+
 void
 main()
 {

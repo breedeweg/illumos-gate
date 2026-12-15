@@ -38,8 +38,11 @@
 
 #pragma D option quiet
 
-#if defined(__i386) || defined(__amd64)
-#define __x86 1
+/*
+ * DTrace allows unaligned loads where the hardware does: on x86 and aarch64.
+ */
+#if defined(__i386) || defined(__amd64) || defined(__aarch64__)
+#define UNALIGNED_OK 1
 #endif
 
 int array[2];
@@ -64,10 +67,10 @@ BEGIN
 	printf("*r: 0x%x\n", *r);
 
 	/*
-	 * On x86, the above unaligned memory accesses are allowed and should
-	 * not result in the ERROR probe firing.
+	 * On x86 and aarch64, the above unaligned memory accesses are allowed
+	 * and should not result in the ERROR probe firing.
 	 */
-#ifdef __x86
+#ifdef UNALIGNED_OK
 	exit(1);
 #else
 	exit(0);
@@ -76,7 +79,7 @@ BEGIN
 
 ERROR
 {
-#ifdef __x86
+#ifdef UNALIGNED_OK
 	exit(0);
 #else
 	exit(1);

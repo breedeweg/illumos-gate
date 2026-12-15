@@ -43,3 +43,18 @@ common/io/tst.fds.d
 
 # This expects syscall::pread64, which only the 32-bit system call table has.
 common/misc/tst.macroglob.ksh
+
+#
+# This needs an fbt return probe on the tail-call site of an sdt probe.  On
+# aarch64 that site is a single ret, which is the sdt probe's patch point, so
+# fbt makes no return probe there (see fbt_sdt_site() in fbt.c).
+#
+common/sdt/tst.sdtargs_tail_call.d
+
+#
+# The DTrace cpc provider (dcpc) is not built on aarch64 yet; it is stage C5
+# of the cpc port.
+#
+common/cpc/tst.allcpus.ksh
+common/cpc/tst.genericevent.d
+common/cpc/tst.platformevent.ksh
