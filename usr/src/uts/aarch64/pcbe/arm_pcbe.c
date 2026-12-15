@@ -40,8 +40,9 @@
  *
  *	The odd counter may also lag the even counter's wrap until the host's
  *	handler runs.  A read in that window is 2^32 too low, so
- *	arm_pcbe_sample() adds 2^32 to a pair that reads lower than the
- *	hardware value it last saw: a counter that counts never goes back.
+ *	arm_pcbe_sample() adds 2^32 to a pair that reads up to 2^32 lower than
+ *	the hardware value it last saw: a counter that counts never goes back,
+ *	except when the whole pair wraps, which leaves it almost 2^64 lower.
  *
  *	pic0 .. pic(n-1)	the chained pairs (counters 0/1, 2/3, 4/5)
  *	pic(n)			the cycle counter, for cpu_cycles only
@@ -54,9 +55,20 @@
  * Filtering: CPC_COUNT_USER counts EL0, CPC_COUNT_SYSTEM counts EL1.  EL2 is
  * never counted (PMEVTYPER<n>_EL0.NSH is clear).
  *
- * Overflow interrupts are not supported yet: nothing delivers the PMU's
- * interrupt to kcpc, so this back end doesn't claim CPC_CAP_OVERFLOW_INTERRUPT
- * and keeps the interrupts disabled.
+ * Overflow interrupts
+ *
+ *	If the platform delivers the PMU's interrupt to kcpc
+ *	(kcpc_hw_overflow_intr_installed, see cpc_subr.c), a request may ask
+ *	for overflow notification (CPC_OVF_NOTIFY_EMT): its counter is written
+ *	with the request's preset rather than 1, and the interrupt is enabled
+ *	for the odd counter of its pair, which overflows when the 64-bit count
+ *	does, or for the cycle counter.  A preset whose low half is 0 is
+ *	written as preset + 1, one event early, because KVM would never let
+ *	that pair overflow (see above).  For the same reason an overflow more
+ *	than 2^32 events away may come late by up to the low half of the
+ *	preset; one that is closer, such as every overflow DTrace's cpc
+ *	provider asks for, comes exactly.  PMOVSSET says which counter
+ *	overflowed, so the back end claims CPC_CAP_OVERFLOW_PRECISE as well.
  */
 
 #include <sys/types.h>
@@ -196,10 +208,12 @@ typedef struct arm_pcbe_config {
 	uint64_t	apc_evtyper;	/* event and filter (cycles: filter) */
 	uint64_t	apc_rawpic;	/* the count at the last sample */
 	uint64_t	apc_hwpic;	/* the counter's value then */
+	boolean_t	apc_ovf;	/* overflow interrupt wanted */
 } arm_pcbe_config_t;
 
 static uint_t arm_npairs;		/* chained 64-bit event counters */
 static uint_t arm_cycpic;		/* pic number of the cycle counter */
+static pcbe_ops_t arm_pcbe_ops;
 static uint64_t arm_ceid;		/* bit n: common event n is there */
 static char *arm_evlist;		/* events for the chained pairs */
 static size_t arm_evlist_sz;
@@ -482,11 +496,32 @@ arm_pcbe_event_coverage(char *event)
 	return (mask);
 }
 
+/*
+ * Called from the overflow interrupt.  Returns the pics that overflowed with
+ * their interrupt enabled, and clears their overflow flags: the interrupt is
+ * level-triggered and stays asserted while a flag is set.
+ */
 static uint64_t
 arm_pcbe_overflow_bitmap(void)
 {
-	/* No overflow interrupt yet: see the comment at the top. */
-	return (0);
+	uint64_t ovf, bitmap = 0;
+	uint_t i;
+
+	ovf = read_pmovsset() & read_pmintenset();
+	if (ovf == 0)
+		return (0);
+
+	write_pmovsclr(ovf);
+	ARM_PCBE_ISB();
+
+	for (i = 0; i < arm_npairs; i++) {
+		if (ovf & (1ULL << (2 * i + 1)))
+			bitmap |= 1ULL << i;
+	}
+	if (ovf & PMCNT_CYCLES)
+		bitmap |= 1ULL << arm_cycpic;
+
+	return (bitmap);
 }
 
 static int
@@ -517,7 +552,8 @@ arm_pcbe_configure(uint_t picnum, char *event, uint64_t preset,
 	if (picnum == arm_cycpic && (raw || num != ARM_EV_CPU_CYCLES))
 		return (CPC_PIC_NOT_CAPABLE);
 
-	if (flags & CPC_OVF_NOTIFY_EMT)
+	if ((flags & CPC_OVF_NOTIFY_EMT) &&
+	    (arm_pcbe_ops.pcbe_caps & CPC_CAP_OVERFLOW_INTERRUPT) == 0)
 		return (CPC_PIC_NOT_CAPABLE);
 
 	if (nattrs > 0)
@@ -538,6 +574,7 @@ arm_pcbe_configure(uint_t picnum, char *event, uint64_t preset,
 	cfg->apc_evtyper = evtyper;
 	cfg->apc_rawpic = preset;
 	cfg->apc_hwpic = preset;
+	cfg->apc_ovf = (flags & CPC_OVF_NOTIFY_EMT) != 0;
 
 	*data = cfg;
 	return (0);
@@ -547,7 +584,7 @@ static void
 arm_pcbe_program(void *token)
 {
 	arm_pcbe_config_t *pcfg = NULL;
-	uint64_t enable = 0;
+	uint64_t enable = 0, inten = 0;
 	uint_t pair;
 
 	write_pmcntenclr(PMCNT_ALL);
@@ -563,18 +600,29 @@ arm_pcbe_program(void *token)
 			write_pmccfiltr(pcfg->apc_evtyper);
 			write_pmccntr(pcfg->apc_hwpic);
 			enable |= PMCNT_CYCLES;
+			if (pcfg->apc_ovf)
+				inten |= PMCNT_CYCLES;
 			continue;
 		}
 
-		/* A pair always starts at 1 (see the top). */
-		pcfg->apc_hwpic = 1;
+		/*
+		 * A pair starts at 1, or at the preset if it is to interrupt,
+		 * but never with a low half of 0 (see the top).
+		 */
+		pair = pcfg->apc_picno;
+		if (pcfg->apc_ovf) {
+			if ((uint32_t)pcfg->apc_hwpic == 0)
+				pcfg->apc_hwpic++;
+			inten |= 1ULL << (2 * pair + 1);
+		} else {
+			pcfg->apc_hwpic = 1;
+		}
 
 		/*
 		 * The odd counter counts the even counter's overflows.  It
 		 * has no filter: the even counter only overflows while it
 		 * counts.
 		 */
-		pair = pcfg->apc_picno;
 		arm_write_evtyper(2 * pair, pcfg->apc_evtyper);
 		arm_write_evtyper(2 * pair + 1, ARM_EV_CHAIN);
 		arm_write_evcntr(2 * pair, (uint32_t)pcfg->apc_hwpic);
@@ -584,6 +632,7 @@ arm_pcbe_program(void *token)
 	}
 
 	write_pmovsclr(PMCNT_ALL);
+	write_pmintenset(inten);
 	write_pmcr((read_pmcr() & ~(PMCR_P | PMCR_C)) | PMCR_LC | PMCR_E);
 	ARM_PCBE_ISB();
 
@@ -616,9 +665,13 @@ arm_pcbe_sample(void *token)
 	while ((pcfg = kcpc_next_config(token, pcfg, &addr)) != NULL) {
 		ASSERT3U(pcfg->apc_picno, <, arm_pcbe_ncounters());
 
-		/* A pair whose high half lags its wrap (see the top). */
+		/*
+		 * A pair whose high half lags its wrap (see the top), not one
+		 * that wrapped as a whole.
+		 */
 		if (pcfg->apc_picno != arm_cycpic &&
-		    cur[pcfg->apc_picno] < pcfg->apc_hwpic)
+		    cur[pcfg->apc_picno] < pcfg->apc_hwpic &&
+		    pcfg->apc_hwpic - cur[pcfg->apc_picno] <= (1ULL << 32))
 			cur[pcfg->apc_picno] += 1ULL << 32;
 
 		diff = cur[pcfg->apc_picno] - pcfg->apc_hwpic;
@@ -669,10 +722,16 @@ static struct modlinkage modl = {
 int
 _init(void)
 {
+	extern int kcpc_hw_overflow_intr_installed;
 	int ret;
 
 	if (arm_pcbe_init() != 0)
 		return (ENOTSUP);
+
+	if (kcpc_hw_overflow_intr_installed) {
+		arm_pcbe_ops.pcbe_caps = CPC_CAP_OVERFLOW_INTERRUPT |
+		    CPC_CAP_OVERFLOW_PRECISE;
+	}
 
 	if ((ret = mod_install(&modl)) != 0)
 		kmem_free(arm_evlist, arm_evlist_sz);
