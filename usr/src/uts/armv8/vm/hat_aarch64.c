@@ -817,6 +817,18 @@ hati_mkpte(pfn_t pfn, uint_t attr, level_t level, uint_t flags)
 	if (!(attr & PROT_EXEC))
 		PTE_SET(pte, (attr & PROT_USER)? PTE_UXN: PTE_PXN);
 
+	/*
+	 * A read-only mapping starts with the access flag set: a clear one
+	 * makes the page unreadable to whatever cannot take a fault, such as
+	 * DTrace's no-fault loads from user memory (on x86 the hardware sets
+	 * the referenced bit), and the access that made the mapping follows
+	 * anyway.  A writable one with the access flag set counts as
+	 * modified, so that waits for the first access.  hat_pagesync()
+	 * still clears the access flag to track references.
+	 */
+	if (!(attr & PROT_WRITE))
+		PTE_SET(pte, PTE_AF);
+
 	if (flags & HAT_LOAD_NOCONSIST)
 		PTE_SET(pte, PTE_NOCONSIST | PTE_AF);
 	else if (attr & HAT_NOSYNC)
@@ -3607,6 +3619,12 @@ clear_user_mappings(void)
  *
  * If activating nosync or NOWRITE and the page was modified we need to sync
  * with the page_t. Also sync with page_t if clearing ref/mod bits.
+ *
+ * The access flag is cleared only if the caller clears it.  x86 clears the
+ * referenced bit here, which the hardware sets again on the next access; a
+ * clear access flag instead makes the page unreadable to whatever cannot take
+ * a fault, so after fork() DTrace could not read the parent's pages that
+ * became copy-on-write until the process touched them again.
  */
 static pte_t
 hati_update_pte(htable_t *ht, uint_t entry, pte_t expected, pte_t new)
@@ -3633,7 +3651,6 @@ hati_update_pte(htable_t *ht, uint_t entry, pte_t expected, pte_t new)
 		default:
 			break;
 		}
-		PTE_CLR(new, PTE_AF);
 	}
 
 	replaced = pte_update(ht, entry, expected, new);
