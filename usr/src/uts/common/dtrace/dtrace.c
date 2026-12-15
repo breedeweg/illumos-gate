@@ -376,7 +376,13 @@ static kmutex_t dtrace_errlock;
 #define	DTRACE_STORE(type, tomax, offset, what) \
 	*((type *)((uintptr_t)(tomax) + (uintptr_t)offset)) = (type)(what);
 
-#ifndef __x86
+/*
+ * x86 and aarch64 (whose kernel leaves alignment checking off) load from
+ * unaligned addresses, and the network stack hands out such addresses for
+ * protocol headers.  A load that faults all the same, as one from device
+ * memory can, is caught by the no-fault handling like any other.
+ */
+#if !defined(__x86) && !defined(__aarch64__)
 #define	DTRACE_ALIGNCHECK(addr, size, flags)				\
 	if (addr & (size - 1)) {					\
 		*flags |= CPU_DTRACE_BADALIGN;				\
