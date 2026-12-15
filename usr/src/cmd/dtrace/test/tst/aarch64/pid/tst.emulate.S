@@ -120,16 +120,15 @@
 	b	bad
 
 	/*
-	 * tbz, tbnz: bit 32, bit 3, bit 0.  These go to bad() through .Lbad:
-	 * the link-editor does not support R_AARCH64_TSTBR14 yet.
+	 * tbz, tbnz: bit 32, bit 3, bit 0.
 	 */
-13:	tbz	x8, #32, .Lbad
+13:	tbz	x8, #32, bad
 	tbnz	x8, #32, 14f
 	b	bad
-14:	tbnz	x8, #3, .Lbad
+14:	tbnz	x8, #3, bad
 	tbz	x8, #3, 15f
 	b	bad
-15:	tbnz	w8, #0, .Lbad
+15:	tbnz	w8, #0, bad
 
 	/* bl, blr, br, ret */
 	mov	x0, #5
@@ -145,7 +144,6 @@
 	b	bad
 16:	ldp	x29, x30, [sp], #16
 	ret
-.Lbad:	b	bad
 	SET_SIZE(emulate)
 
 	ENTRY(leaf)
