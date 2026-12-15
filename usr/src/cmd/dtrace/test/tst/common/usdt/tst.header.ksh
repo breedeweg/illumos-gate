@@ -40,7 +40,7 @@ provider test_prov {
 	probe zero();
 	probe one(uintptr_t);
 	probe u_nder(char *);
-	probe d__ash(int **);
+	probe d__ash(char **);
 };
 EOF
 

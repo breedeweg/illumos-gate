@@ -41,7 +41,8 @@ dtrace=$1
 # the DTrace audit library.
 #
 
-LD_AUDIT_32=/usr/lib/dtrace/libdtrace_forceload.so ./tst.lazyprobe.exe &
+LD_AUDIT_32=/usr/lib/dtrace/libdtrace_forceload.so \
+    LD_AUDIT_64=/usr/lib/dtrace/libdtrace_forceload.so ./tst.lazyprobe.exe &
 id=$!
 
 ret=1

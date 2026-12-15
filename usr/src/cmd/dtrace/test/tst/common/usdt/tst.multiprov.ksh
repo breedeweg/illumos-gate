@@ -40,6 +40,9 @@ echo '#pragma D option aggsortkey' >> test.d
 cat > test.c <<EOF
 #include <unistd.h>
 
+extern void doogle(void);
+extern void bagnoogle(void);
+
 void
 main()
 {
