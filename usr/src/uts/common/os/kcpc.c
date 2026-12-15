@@ -1101,11 +1101,23 @@ kcpc_hw_overflow_intr(caddr_t arg1, caddr_t arg2)
 				return (DDI_INTR_CLAIMED);
 			}
 
+			/*
+			 * Sample the counters first: the ones that didn't
+			 * overflow must carry on from where they are, not
+			 * start again from their presets when the set is
+			 * programmed below, or a probe with a lower rate
+			 * never fires while one with a higher rate does.
+			 * Their values are also where dcpc_program() looks
+			 * for the countdown when it builds a new set.
+			 */
+			pcbe_ops->pcbe_sample(ctx);
+
 			/* Reset any counters that have overflowed */
 			for (i = 0; i < ctx->kc_set->ks_nreqs; i++) {
 				req = ctx->kc_set->ks_req[i];
 
 				if (bitmap & (1 << req.kr_picnum)) {
+					*req.kr_data = req.kr_preset;
 					pcbe_ops->pcbe_configure(req.kr_picnum,
 					    req.kr_event, req.kr_preset,
 					    req.kr_flags, req.kr_nattrs,
