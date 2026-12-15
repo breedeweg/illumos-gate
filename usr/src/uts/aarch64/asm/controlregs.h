@@ -61,6 +61,7 @@ extern "C" {
  *         so we can avoid repetitive explicit calls to isb().
  */
 
+#if !defined(__lint) && defined(__GNUC__)
 static __inline__ uint64_t
 read_actlr(void)
 {
@@ -409,6 +410,7 @@ read_par_el1(void)
 	__asm__ __volatile__("mrs %0, par_el1":"=r"(reg)::"memory");
 	return (reg);
 }
+#endif	/* !__lint && __GNUC__ */
 
 #define	PAR_EL1_F		0x0000000000000001ull
 
@@ -438,6 +440,7 @@ read_par_el1(void)
 	__asm__ __volatile__("dsb " #_option_ :::"memory");	\
 } while (0)
 
+#if !defined(__lint) && defined(__GNUC__)
 static __inline__ void
 isb(void)
 {
@@ -577,6 +580,7 @@ write_cpacr_el1(uint64_t reg)
 {
 	__asm__ __volatile__("msr cpacr_el1, %0"::"r"(reg):"memory");
 }
+#endif	/* !__lint && __GNUC__ */
 
 /*
  * DAIF bits.
@@ -603,6 +607,7 @@ write_cpacr_el1(uint64_t reg)
 #define	DAIF_SERROR	(1 << 8)
 #define	DAIF_DEBUG	(1 << 9)
 
+#if !defined(__lint) && defined(__GNUC__)
 extern __GNU_INLINE uint64_t
 read_daif(void)
 {
@@ -1128,6 +1133,7 @@ write_pmuserenr(uint64_t reg)
 {
 	__asm__ __volatile__("msr pmuserenr_el0, %0"::"r"(reg):"memory");
 }
+#endif	/* !__lint && __GNUC__ */
 
 #ifdef __cplusplus
 }

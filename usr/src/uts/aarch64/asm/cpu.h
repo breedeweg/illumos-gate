@@ -36,6 +36,7 @@ extern "C" {
 
 /* XXXARM: These need implementing correctly */
 
+#if !defined(__lint) && defined(__GNUC__)
 /*
  * prefetch
  */
@@ -58,6 +59,7 @@ static __inline__ void
 prefetch_write_once(void *addr)
 {
 }
+#endif	/* !__lint && __GNUC__ */
 
 #ifdef	__cplusplus
 }
