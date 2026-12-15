@@ -573,8 +573,17 @@ segkp_get_internal(
 		 * Load and lock an MMU translation for the page.
 		 */
 #if defined(__aarch64__)
+		/*
+		 * The mapping is HAT_NOSYNC, so that the kernel never takes
+		 * an access flag fault on it (a stack, say), but then the HAT
+		 * never records that the page was written either.  Mark it
+		 * modified, or a page that is unlocked and paged out (a
+		 * swapped-out thread's stack) is freed unwritten and comes
+		 * back zeroed.
+		 */
 		hat_memload(seg->s_as->a_hat, va, pp, (PROT_READ|PROT_WRITE|HAT_NOSYNC),
 		    ((flags & KPD_LOCKED) ? HAT_LOAD_LOCK : HAT_LOAD));
+		hat_setmod(pp);
 #else
 		hat_memload(seg->s_as->a_hat, va, pp, (PROT_READ|PROT_WRITE),
 		    ((flags & KPD_LOCKED) ? HAT_LOAD_LOCK : HAT_LOAD));
@@ -1164,8 +1173,10 @@ segkp_load(
 		 * Load an MMU translation for the page.
 		 */
 #if defined(__aarch64__)
+		/* Marked modified for the reason in segkp_get_internal(). */
 		hat_memload(hat, va, pl[0], (PROT_READ|PROT_WRITE|HAT_NOSYNC),
 		    lock ? HAT_LOAD_LOCK : HAT_LOAD);
+		hat_setmod(pl[0]);
 #else
 		hat_memload(hat, va, pl[0], (PROT_READ|PROT_WRITE),
 		    lock ? HAT_LOAD_LOCK : HAT_LOAD);
