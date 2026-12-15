@@ -237,6 +237,42 @@ Pdestroy_agent(struct ps_prochandle *P)
 }
 
 /*
+ * Make sure the agent's stack is mapped from addr up to its stack pointer.
+ * The agent inherits its stack pointer from the representative lwp, and
+ * a process caught early in its life, just after exec(2) for example, may
+ * have nothing mapped below the page that holds it (where the stack pointer
+ * lies within that page is random). Psyscall() writes system call arguments
+ * there through /proc, and such writes do not grow the stack. A fault in
+ * the stack region by the process itself does, kernel copies included, so
+ * have the agent uucopy(2) the range onto itself: that maps it and changes
+ * nothing. Failure is not reported here: the write that needs the space
+ * reports it.
+ */
+static void
+Pgrowstack(struct ps_prochandle *P, uintptr_t addr, size_t len)
+{
+	sysret_t rval;
+	argdes_t argd[3];
+	char c;
+	int i;
+
+	if (len == 0 || Pread(P, &c, 1, addr) == 1)
+		return;			/* already mapped */
+
+	Pdprintf("Pgrowstack(): growing the stack to 0x%lx\n", (ulong_t)addr);
+	for (i = 0; i < 3; i++) {
+		argd[i].arg_type = AT_BYVAL;
+		argd[i].arg_inout = AI_INPUT;
+		argd[i].arg_object = NULL;
+		argd[i].arg_size = 0;
+	}
+	argd[0].arg_value = addr;	/* from */
+	argd[1].arg_value = addr;	/* to */
+	argd[2].arg_value = len;	/* size */
+	(void) Psyscall(P, &rval, SYS_uucopy, 3, argd);
+}
+
+/*
  * Execute the syscall instruction.
  */
 static int
@@ -318,6 +354,7 @@ Psyscall(struct ps_prochandle *P,
 	int Perr = 0;			/* local error number */
 	int sexit;			/* old value of stop-on-syscall-exit */
 	prgreg_t sp;			/* adjusted stack pointer */
+	prgreg_t top;			/* stack pointer before the arguments */
 	prgreg_t ap;			/* adjusted argument pointer */
 	sigset_t unblock;
 
@@ -385,6 +422,7 @@ Psyscall(struct ps_prochandle *P,
 #ifdef _LP64
 	}
 #endif
+	top = sp;
 
 	/*
 	 * For each AT_BYREF argument, compute the necessary
@@ -422,6 +460,14 @@ Psyscall(struct ps_prochandle *P,
 		}
 	}
 	rval->sys_rval1 = 0;			/* in case of error */
+
+	/*
+	 * Make sure there is stack to write the arguments to. Not for
+	 * uucopy(2), which Pgrowstack() itself uses with no such arguments.
+	 */
+	if (sysindex != SYS_uucopy)
+		Pgrowstack(P, (uintptr_t)sp, (size_t)(top - sp));
+
 	/*
 	 * Point of no return.
 	 * Perform the system call entry, adjusting %sp.
