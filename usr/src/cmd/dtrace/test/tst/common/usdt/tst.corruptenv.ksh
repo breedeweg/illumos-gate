@@ -60,16 +60,16 @@ cat > Makefile <<EOF
 all: main
 
 main: main.o prov.o
-	gcc -m32 -o main main.o prov.o
+	gcc $DTEST_CC32 -o main main.o prov.o
 
 main.o: main.c prov.h
-	gcc -m32 -c main.c
+	gcc $DTEST_CC32 -c main.c
 
 prov.h: prov.d
 	$dtrace -h -s prov.d
 
 prov.o: prov.d main.o
-	$dtrace -G -32 -s prov.d main.o
+	$dtrace -G $DTEST_DT32 -s prov.d main.o
 EOF
 
 cat > prov.d <<EOF

@@ -46,8 +46,8 @@ provider doogle {
 };
 EOF
 
-gcc -m32 -c test.c
-$dtrace -G -32 -s doogle.d test.o -o doogle.d.o
+gcc $DTEST_CC32 -c test.c
+$dtrace -G $DTEST_DT32 -s doogle.d test.o -o doogle.d.o
 
 if [ $? -eq 0 ]; then
 	print -u2 "dtrace succeeded despite having no probe sites"

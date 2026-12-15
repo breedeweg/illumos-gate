@@ -40,13 +40,13 @@ foo()
 }
 EOF
 
-if ! gcc -m32 -fPIC -shared -o libføo.so libfoo.c -lc ; then
+if ! gcc $DTEST_CC32 -fPIC -shared -o libføo.so libfoo.c -lc ; then
 	print -u 2 "failed to compile libfoo in $DIR"
 	exit 1
 fi
 
 
-if ! gcc -m32 -o foo foo.c -lføo -L. ; then
+if ! gcc $DTEST_CC32 -o foo foo.c -lføo -L. ; then
 	print -u 2 "failed to compile foo in $DIR"
 	exit 1
 fi

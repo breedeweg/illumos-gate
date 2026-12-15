@@ -45,13 +45,14 @@ file path=opt/SUNWdtrt/bin/chkargs mode=0555
 file path=opt/SUNWdtrt/bin/dstyle mode=0555
 file path=opt/SUNWdtrt/bin/dtest mode=0555
 file path=opt/SUNWdtrt/bin/dtfailures mode=0555
+$(aarch64_ONLY)file path=opt/SUNWdtrt/bin/exception.aarch64.lst mode=0444
 $(JAVA_ONLY)file path=opt/SUNWdtrt/bin/exception.lst mode=0444
 $(JAVA_ONLY)file path=opt/SUNWdtrt/bin/jdtrace mode=0555
 $(JAVA_ONLY)dir path=opt/SUNWdtrt/lib
 $(JAVA_ONLY)dir path=opt/SUNWdtrt/lib/java
 $(JAVA_ONLY)file path=opt/SUNWdtrt/lib/java/jdtrace.jar
 dir  path=opt/SUNWdtrt/tst
-$(not_aarch64)dir path=opt/SUNWdtrt/tst/$(ARCH)
+dir  path=opt/SUNWdtrt/tst/$(ARCH)
 $(not_aarch64)dir path=opt/SUNWdtrt/tst/$(ARCH)/arrays
 $(not_aarch64)file path=opt/SUNWdtrt/tst/$(ARCH)/arrays/tst.uregsarray.d \
     mode=0444
@@ -65,7 +66,7 @@ $(i386_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/funcs/tst.badcopyinstr.d \
 $(i386_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/funcs/tst.badcopyout.d mode=0444
 $(i386_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/funcs/tst.badcopyoutstr.d \
     mode=0444
-$(not_aarch64)dir path=opt/SUNWdtrt/tst/$(ARCH)/pid
+dir  path=opt/SUNWdtrt/tst/$(ARCH)/pid
 $(i386_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/err.uregswrite1.d mode=0444
 $(i386_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/err.uregswrite1.exe mode=0555
 $(i386_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/err.uregswrite2.d mode=0444
@@ -76,10 +77,15 @@ $(not_aarch64)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.branch.d mode=0444
 $(not_aarch64)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.branch.exe mode=0555
 $(not_aarch64)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.embedded.d mode=0444
 $(not_aarch64)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.embedded.exe mode=0555
+$(aarch64_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.emulate.d mode=0444
+$(aarch64_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.emulate.exe mode=0555
 $(i386_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.ret.d mode=0444
 $(i386_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.ret.exe mode=0555
 $(i386_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.retlist.exe mode=0555
 $(i386_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.retlist.ksh mode=0444
+$(aarch64_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.return.d mode=0444
+$(aarch64_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.return.d.out mode=0444
+$(aarch64_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.return.exe mode=0555
 $(i386_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.uregswrite.d mode=0444
 $(i386_ONLY)file path=opt/SUNWdtrt/tst/$(ARCH)/pid/tst.uregswrite.exe mode=0555
 $(not_aarch64)dir path=opt/SUNWdtrt/tst/$(ARCH)/ustack
