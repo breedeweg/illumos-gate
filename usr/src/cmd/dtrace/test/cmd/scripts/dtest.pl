@@ -586,6 +586,12 @@ $jdtrace_path = "$bindir/jdtrace";
 
 %exception_lists = ("$jdtrace_path" => "$bindir/exception.lst");
 
+#
+# Tests that are only meaningful on some platforms are listed per platform.
+#
+$exception_lists{$dtrace_path} = "$bindir/exception.$MACH.lst"
+    if (-f "$bindir/exception.$MACH.lst");
+
 if ($opt_j || $opt_n || $opt_i) {
 	@dtrace_cmds = ();
 	push(@dtrace_cmds, $dtrace_path) if ($opt_n);
@@ -614,6 +620,21 @@ die "$PNAME: failed to open $PNAME.$$.log: $!\n"
     unless (!$opt_l || open(LOG, ">$PNAME.$$.log"));
 
 $ENV{'DTRACE_DEBUG_REGSET'} = 'true';
+
+#
+# Many tests build a program of the platform's 32-bit data model (and some of
+# the 64-bit one) with gcc and dtrace -G.  aarch64 has 64-bit processes only,
+# and its gcc takes neither -m32 nor -m64.
+#
+if ($MACH eq 'aarch64') {
+	$ENV{'DTEST_CC32'} = '';
+	$ENV{'DTEST_CC64'} = '';
+	$ENV{'DTEST_DT32'} = '-64';
+} else {
+	$ENV{'DTEST_CC32'} = '-m32';
+	$ENV{'DTEST_CC64'} = '-m64';
+	$ENV{'DTEST_DT32'} = '-32';
+}
 
 if ($opt_g) {
 	$ENV{'UMEM_DEBUG'} = 'default,verbose';

@@ -69,12 +69,12 @@ main(int argc, char **argv)
 }
 EOF
 
-gcc -I. -m32 -c test.c
+gcc -I. $DTEST_CC32 -c test.c
 if [ $? -ne 0 ]; then
 	print -u2 "failed to compile test.c"
 	exit 1
 fi
-gcc -m32 -o test test.o
+gcc $DTEST_CC32 -o test test.o
 if [ $? -ne 0 ]; then
 	print -u2 "failed to link final executable"
 	exit 1

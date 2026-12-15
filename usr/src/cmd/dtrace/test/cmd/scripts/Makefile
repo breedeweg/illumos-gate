@@ -38,12 +38,19 @@ $(CMDS) := FILEMODE = 0555
 
 all clean clobber:
 
-install: $(CMDS)
+XLIST_aarch64 = $(ROOTBIN)/exception.aarch64.lst
+XLIST = $(XLIST_$(MACH))
+$(XLIST_aarch64) := FILEMODE = 0444
 
-$(CMDS): $(ROOTBIN)
+install: $(CMDS) $(XLIST)
+
+$(CMDS) $(XLIST): $(ROOTBIN)
 
 $(ROOTBIN):
 	$(INS.dir)
+
+$(ROOTBIN)/%.lst: %.lst
+	$(INS.file)
 
 $(ROOTBIN)/%: %.pl
 	$(INS.rename)

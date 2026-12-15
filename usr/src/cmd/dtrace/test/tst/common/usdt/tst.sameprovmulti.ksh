@@ -59,14 +59,14 @@ provider doogle {
 };
 EOF
 
-	gcc -m32 -c $oogle.c
+	gcc $DTEST_CC32 -c $oogle.c
 
 	if [ $? -ne 0 ]; then
 		print -u2 "failed to compile $oogle.c"
 		exit 1
 	fi
 
-	$dtrace -G -32 -s $oogle.d $oogle.o -o $oogle.d.o
+	$dtrace -G $DTEST_DT32 -s $oogle.d $oogle.o -o $oogle.d.o
 
 	if [ $? -ne 0 ]; then
 		print -u2 "failed to process $oogle.d"
@@ -79,7 +79,7 @@ done
 
 echo "}" >> test.c
 
-gcc -m32 -o test test.c $objs
+gcc $DTEST_CC32 -o test test.c $objs
 
 if [ $? -ne 0 ]; then
 	print -u2 "failed to compile test.c"

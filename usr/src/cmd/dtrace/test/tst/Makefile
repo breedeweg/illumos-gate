@@ -29,7 +29,7 @@
 include $(SRC)/Makefile.master
 
 SUBDIRS= common
-$(NOT_AARCH64_BLD)SUBDIRS += $(MACH)
+SUBDIRS += $(MACH)
 
 include ../Makefile.subdirs
 

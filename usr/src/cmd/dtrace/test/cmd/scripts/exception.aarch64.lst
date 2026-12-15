@@ -1,0 +1,45 @@
+#
+# This file and its contents are supplied under the terms of the
+# Common Development and Distribution License ("CDDL"), version 1.0.
+# You may only use this file in accordance with the terms of version
+# 1.0 of the CDDL.
+#
+# A full copy of the text of the CDDL should have accompanied this
+# source.  A copy of the CDDL is also available via the Internet at
+# http://www.illumos.org/license/CDDL.
+#
+
+#
+# Tests dtest skips on aarch64.
+#
+
+# These build 32-bit programs, and aarch64 has 64-bit processes only.
+common/usdt/tst.guess32.ksh
+common/usdt/tst.badguess.ksh
+
+#
+# arg8 and arg9 of go() are ints on the stack.  AAPCS64 gives each one an
+# 8-byte slot but defines only its low 32 bits, so the 64-bit values that
+# the pid provider reads there have stale upper halves.
+#
+common/pid/tst.args1.d
+
+#
+# These expect tst.chasestrings.exe to be a 32-bit program, as the Makefile
+# builds it on x86: dtrace -32 to match it, and dtrace -64 to fail on it.
+#
+common/uctf/tst.userlandkey.ksh
+common/uctf/err.user64mode.ksh
+
+# This runs java and waits for it to exit, and there is no Java on aarch64.
+common/drops/drp.DTRACEDROP_STKSTROVERFLOW.d
+
+#
+# The expected fi_oflags are those of descriptors that a 32-bit program
+# opened.  A 64-bit program's open() adds FOFFMAX (0x2000), and aarch64 has
+# 64-bit programs only.
+#
+common/io/tst.fds.d
+
+# This expects syscall::pread64, which only the 32-bit system call table has.
+common/misc/tst.macroglob.ksh
