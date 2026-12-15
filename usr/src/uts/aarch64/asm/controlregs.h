@@ -1083,6 +1083,21 @@ write_pmcntenclr(uint64_t reg)
 	__asm__ __volatile__("msr pmcntenclr_el0, %0"::"r"(reg):"memory");
 }
 
+/* PMINTENSET_EL1 - overflow interrupt enables */
+extern __GNU_INLINE uint64_t
+read_pmintenset(void)
+{
+	uint64_t reg;
+	__asm__ __volatile__("mrs %0, pmintenset_el1":"=r"(reg)::"memory");
+	return (reg);
+}
+
+extern __GNU_INLINE void
+write_pmintenset(uint64_t reg)
+{
+	__asm__ __volatile__("msr pmintenset_el1, %0"::"r"(reg):"memory");
+}
+
 /* PMINTENCLR_EL1 - overflow interrupt disables */
 extern __GNU_INLINE void
 write_pmintenclr(uint64_t reg)
