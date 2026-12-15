@@ -33,6 +33,11 @@
 #include <sys/sunddi.h>
 #include <sys/atomic.h>
 
+#if defined(__aarch64__)
+extern void dtrace_systrace_probe(dtrace_id_t, uintptr_t, uintptr_t,
+    uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+#endif
+
 #define	SYSTRACE_ARTIFICIAL_FRAMES	1
 
 #define	SYSTRACE_SHIFT			16
@@ -241,7 +246,15 @@ systrace_attach(dev_info_t *devi, ddi_attach_cmd_t cmd)
 		return (DDI_FAILURE);
 	}
 
+#if defined(__aarch64__)
+	/*
+	 * dtrace_probe() would not see arg5, which is passed in a register;
+	 * see dtrace_systrace_probe().
+	 */
+	systrace_probe = (void (*)())dtrace_systrace_probe;
+#else
 	systrace_probe = (void (*)())dtrace_probe;
+#endif
 	membar_enter();
 
 	if (ddi_create_minor_node(devi, "systrace", S_IFCHR, 0,
