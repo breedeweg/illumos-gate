@@ -110,6 +110,8 @@
 	str	x0, [x20, #CPU_THREAD]
 	ldr	x1, [x0, #T_LABEL_SP]
 	mov	sp, x1
+	// No frame records: the old thread's may be in use again soon.
+	mov	x29, xzr
 
 	// get hatp of new thread
 	ldr	x0, [x19, #T_PROCP]
@@ -160,9 +162,12 @@
 	msr	tpidr_el0, x1
 .norestore_tpidr:
 
-	 // Switch to new thread's stack
+	// Switch to new thread's stack, and to its frame records, so that
+	// stack() in sched:::on-cpu shows where the new thread was switched
+	// out.
 	ldr	x0, [x19, #T_LABEL_SP]
 	mov	sp, x0
+	ldr	x29, [x19, #T_LABEL_X29]
 
 	// Call restorectx if thread has installed context ops.
 	ldr	x9, [x19, #T_CTX]
@@ -238,6 +243,8 @@
 	str	x0, [x20, #CPU_THREAD]
 	ldr	x1, [x0, #T_LABEL_SP]
 	mov	sp, x1
+	// No frame records: the old thread's may be in use again soon.
+	mov	x29, xzr
 
 	// get hatp of new thread
 	ldr	x0, [x19, #T_PROCP]
@@ -281,6 +288,7 @@
 	str	x19, [x20, #CPU_THREAD]
 	ldr	x0, [x19, #T_LABEL_SP]
 	mov	sp, x0
+	ldr	x29, [x19, #T_LABEL_X29]	// its frame records too
 
 	add	x0, x21, #T_LOCK
 	stlrb	wzr, [x0]
