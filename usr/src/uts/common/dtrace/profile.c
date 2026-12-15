@@ -84,7 +84,7 @@ static dtrace_provider_id_t profile_id;
 #endif
 #endif
 #ifdef __aarch64__
-#define	PROF_ARTIFICIAL_FRAMES	9
+#define	PROF_ARTIFICIAL_FRAMES	10
 #endif
 #endif
 

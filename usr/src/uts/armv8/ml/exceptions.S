@@ -166,6 +166,7 @@ ALTENTRY(from_lower_el_aarch64_irq)
 	msr DAIFClr, #DAIF_SETCLEAR_DEBUG
 
 	mov	x0, sp
+	mov	x29, sp		// the empty frame record: kernel walks end here
 	bl	do_interrupt
 	b	_sys_rtt
 	CHECK_VECTOR_ENTRY(from_lower_el_aarch64_irq)
@@ -232,6 +233,13 @@ SET_SIZE(from_lower_el_aarch32_error)
 	__SAVE_REGS_EL1
 	__SAVE_FRAME
 	mov	x0, sp
+	/*
+	 * Link the frame record that __SAVE_FRAME built (the interrupted x29
+	 * and pc), as the sync handler does, so that stack walks from the
+	 * interrupt (DTrace's stack(), mdb's $c) include the function that
+	 * was interrupted and not only its caller.
+	 */
+	mov	x29, sp
 	bl	do_interrupt
 	b	_sys_rtt
 	SET_SIZE(from_current_el_irq_handler)
@@ -252,6 +260,7 @@ SET_SIZE(from_lower_el_aarch32_error)
 
 	mrs	x2, far_el1
 	mov	x3, sp
+	mov	x29, sp		// the empty frame record: kernel walks end here
 
 	bl	trap
 	b	user_rtt

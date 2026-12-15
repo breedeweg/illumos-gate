@@ -119,7 +119,7 @@ static int dcpc_aframes = 0;	/* override for artificial frame setting */
 #elif defined(__sparc)
 #define	DCPC_ARTIFICIAL_FRAMES	2
 #elif defined(__aarch64__)
-#define	DCPC_ARTIFICIAL_FRAMES	7
+#define	DCPC_ARTIFICIAL_FRAMES	8
 #endif
 
 /*
