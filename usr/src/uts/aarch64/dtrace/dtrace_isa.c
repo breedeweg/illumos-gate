@@ -423,9 +423,10 @@ dtrace_getarg(int arg, int aframes)
 	 * We did not come through a trap: the provider called dtrace_probe()
 	 * directly, and fp is now the frame of dtrace_probe().  That passes
 	 * the probe id and arg0 to arg4 in registers, which the framework has
-	 * already, so this is about arg5 and up.  The only such caller is
-	 * dtrace_probe_error(), which leaves arg5 in the word just above its
-	 * frame record, the record that dtrace_probe() saved as its caller's.
+	 * already, so this is about arg5 and up.  The callers that have an
+	 * arg5, dtrace_probe_error() and dtrace_systrace_probe(), leave it in
+	 * the word just above their frame record, the record that
+	 * dtrace_probe() saved as its caller's.
 	 */
 	if (arg < 5) {
 		DTRACE_CPUFLAG_SET(CPU_DTRACE_ILLOP);

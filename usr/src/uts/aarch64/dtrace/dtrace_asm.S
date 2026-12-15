@@ -217,3 +217,22 @@
 	ldp	x29, x30, [sp], #32
 	ret
 	SET_SIZE(dtrace_probe_error)
+
+	/*
+	 * void dtrace_systrace_probe(dtrace_id_t id, uintptr_t arg0, ...,
+	 *     uintptr_t arg5)
+	 *
+	 * The syscall provider's probe function.  It fires with six arguments,
+	 * but dtrace_probe() takes five, and here all seven arguments travel in
+	 * registers (on x86 the last one is on the stack, where dtrace_getarg()
+	 * finds it).  So arg5 is left above the frame record as in
+	 * dtrace_probe_error().
+	 */
+	ENTRY(dtrace_systrace_probe)
+	stp	x29, x30, [sp, #-32]!
+	mov	x29, sp
+	str	x6, [sp, #16]
+	bl	dtrace_probe
+	ldp	x29, x30, [sp], #32
+	ret
+	SET_SIZE(dtrace_systrace_probe)
