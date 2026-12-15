@@ -50,11 +50,3 @@ common/misc/tst.macroglob.ksh
 # fbt makes no return probe there (see fbt_sdt_site() in fbt.c).
 #
 common/sdt/tst.sdtargs_tail_call.d
-
-#
-# The DTrace cpc provider (dcpc) is not built on aarch64 yet; it is stage C5
-# of the cpc port.
-#
-common/cpc/tst.allcpus.ksh
-common/cpc/tst.genericevent.d
-common/cpc/tst.platformevent.ksh
