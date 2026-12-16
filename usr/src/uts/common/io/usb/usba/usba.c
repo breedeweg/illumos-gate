@@ -2315,6 +2315,77 @@ usba_ready_device_node(dev_info_t *child_dip)
 
 
 /*
+ * A CDC Ethernet (ECM) function is two interfaces, a communication interface
+ * and a data interface, and its driver has to set the data interface's
+ * alternate setting. Many devices describe them with a CDC Union functional
+ * descriptor but no interface association descriptor; bound per interface,
+ * the driver then owns only the communication interface and
+ * usb_set_alt_if() refuses the data interface. For such a function, make the
+ * interface association from the Union descriptor: the communication
+ * interface first_if (alternate setting 0, class CDC, subclass ECM) as master,
+ * followed directly by its subordinate interfaces. Only ECM: the other CDC
+ * drivers bind per interface and have no interface association aliases.
+ */
+#define	USBA_CDC_SUBCLASS_ECM		0x06
+#define	USBA_DESCR_TYPE_CS_INTERFACE	0x24
+#define	USBA_CDC_DESCR_TYPE_UNION	0x06
+
+static boolean_t
+usba_cdc_union_ia(uchar_t *cfg, size_t len, uint_t first_if,
+    usb_ia_descr_t *ia)
+{
+	size_t		off;
+	boolean_t	in_if = B_FALSE;
+	uchar_t		class = 0, subclass = 0, proto = 0;
+	uint_t		i, nslaves;
+
+	if (cfg == NULL)
+		return (B_FALSE);
+
+	for (off = 0; off + 2 <= len && cfg[off] >= 2 &&
+	    off + cfg[off] <= len; off += cfg[off]) {
+		uchar_t *d = &cfg[off];
+
+		if (d[1] == USB_DESCR_TYPE_IF && d[0] >= 9) {
+			in_if = (d[2] == first_if && d[3] == 0);
+			if (in_if) {
+				class = d[5];
+				subclass = d[6];
+				proto = d[7];
+			}
+			continue;
+		}
+		if (!in_if || d[1] != USBA_DESCR_TYPE_CS_INTERFACE ||
+		    d[0] < 5 || d[2] != USBA_CDC_DESCR_TYPE_UNION)
+			continue;
+
+		if (class != USB_CLASS_COMM ||
+		    subclass != USBA_CDC_SUBCLASS_ECM || d[3] != first_if)
+			return (B_FALSE);
+
+		nslaves = d[0] - 4;
+		for (i = 0; i < nslaves; i++) {
+			if (d[4 + i] != first_if + 1 + i)
+				return (B_FALSE);
+		}
+
+		bzero(ia, sizeof (*ia));
+		ia->bLength = USB_IA_DESCR_SIZE;
+		ia->bDescriptorType = USB_DESCR_TYPE_IA;
+		ia->bFirstInterface = first_if;
+		ia->bInterfaceCount = 1 + nslaves;
+		ia->bFunctionClass = class;
+		ia->bFunctionSubClass = subclass;
+		ia->bFunctionProtocol = proto;
+
+		return (B_TRUE);
+	}
+
+	return (B_FALSE);
+}
+
+
+/*
  * driver binding at interface association level. the first arg is the parent
  * dip. if_count returns amount of interfaces which are associated within
  * this interface-association that starts from first_if.
@@ -2363,7 +2434,8 @@ usba_ready_interface_association_node(
 	    USB_IA_DESCR_SIZE);
 
 	*if_count = 1;
-	if (size != USB_IA_DESCR_SIZE) {
+	if (size != USB_IA_DESCR_SIZE &&
+	    !usba_cdc_union_ia(usb_cfg, usb_cfg_length, first_if, &ia_descr)) {
 		USB_DPRINTF_L2(DPRINT_MASK_USBA, usba_log_handle,
 		    "parsing ia: size (%lu) != USB_IA_DESCR_SIZE (%d)",
 		    size, USB_IA_DESCR_SIZE);
