@@ -1114,7 +1114,16 @@ usbecm_bulkin_cb(usb_pipe_handle_t pipe, usb_bulk_req_t *req)
 
 		/* prevent USBA from freeing data along with the request */
 		req->bulk_data = NULL;
-	} else if (req->bulk_completion_reason != USB_CR_OK) {
+	} else if (req->bulk_completion_reason != USB_CR_OK &&
+	    !(req->bulk_completion_reason == USB_CR_TIMEOUT &&
+	    data_len == 0)) {
+		/*
+		 * The receive request has no timeout of its own, and some
+		 * host controllers (xhci) then apply their default one, so an
+		 * idle link completes it with USB_CR_TIMEOUT and no data every
+		 * few seconds. That is not a receive error; the request is
+		 * simply submitted again below.
+		 */
 		ecmp->ecm_stat.es_ierrors++;
 	}
 	mutex_exit(&ecmp->ecm_mutex);
