@@ -431,13 +431,27 @@ print_vendor(struct sbuf *s, const char *kind, const uint8_t *body,
     uint16_t blen)
 {
 	char guid[UUID_PRINTABLE_STRING_LENGTH];
+	uint16_t i;
 
 	if (blen < sizeof (uuid_t)) {
 		errno = EINVAL;
 		return (-1);
 	}
 	efi_guid_unparse(body, guid);
-	return (sbuf_appendf(s, "%s(%s)", kind, guid));
+	if (blen == sizeof (uuid_t))
+		return (sbuf_appendf(s, "%s(%s)", kind, guid));
+
+	/*
+	 * Vendor-defined data follows the GUID; the UEFI text form appends it
+	 * as hex bytes: VenHw(GUID,0011...).
+	 */
+	if (sbuf_appendf(s, "%s(%s,", kind, guid) != 0)
+		return (-1);
+	for (i = sizeof (uuid_t); i < blen; i++) {
+		if (sbuf_appendf(s, "%02x", body[i]) != 0)
+			return (-1);
+	}
+	return (sbuf_appendf(s, ")"));
 }
 
 static int
