@@ -256,6 +256,23 @@ dt_proc_stop(dt_proc_t *dpr, uint8_t why)
 	}
 }
 
+/*
+ * Has dt_proc_destroy() asked the control thread to quit, and will it kill
+ * the process (PR_KLC, a process we created)?  Then the control thread must
+ * leave the process stopped: set running, it could do what the kill is meant
+ * to prevent, such as run main() after dtrace -c failed to compile its
+ * program, before dt_proc_destroy() gets to kill it.  A grabbed process is
+ * released (PR_RLC) and must be left as it would be if dtrace kept running.
+ */
+static boolean_t
+dt_proc_quitkill(dt_proc_t *dpr)
+{
+	assert(MUTEX_HELD(&dpr->dpr_lock));
+
+	return (dpr->dpr_quit &&
+	    (Pstatus(dpr->dpr_proc)->pr_flags & PR_KLC) != 0);
+}
+
 /*ARGSUSED*/
 static void
 dt_proc_bpmain(dtrace_hdl_t *dtp, dt_proc_t *dpr, const char *fname)
@@ -524,7 +541,7 @@ dt_proc_control(void *arg)
 	else
 		dt_proc_stop(dpr, DT_PROC_STOP_GRAB);
 
-	if (Psetrun(P, 0, 0) == -1) {
+	if (!dt_proc_quitkill(dpr) && Psetrun(P, 0, 0) == -1) {
 		dt_dprintf("pid %d: failed to set running: %s\n",
 		    (int)dpr->dpr_pid, strerror(errno));
 	}
@@ -617,7 +634,8 @@ pwait_locked:
 			break;
 		}
 
-		if (Pstate(P) != PS_UNDEAD && Psetrun(P, 0, 0) == -1) {
+		if (Pstate(P) != PS_UNDEAD && !dt_proc_quitkill(dpr) &&
+		    Psetrun(P, 0, 0) == -1) {
 			dt_dprintf("pid %d: failed to set running: %s\n",
 			    (int)dpr->dpr_pid, strerror(errno));
 		}
