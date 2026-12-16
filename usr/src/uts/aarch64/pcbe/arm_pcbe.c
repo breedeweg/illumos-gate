@@ -83,6 +83,7 @@
 #include <sys/sdt.h>
 #include <sys/bitext.h>
 #include <sys/controlregs.h>
+#include <sys/cpuid.h>
 #include <sys/cpc_impl.h>
 #include <sys/cpc_pcbe.h>
 
@@ -203,6 +204,152 @@ static const arm_event_t arm_generic_events[] = {
 	{ NULL,				0 }
 };
 
+/*
+ * Cortex-A76 implementation defined events, from the processor's Technical
+ * Reference Manual (as listed in Linux's perf event tables).  They are not
+ * in PMCEID0/1_EL0, so the table is chosen from MIDR_EL1.
+ */
+static const arm_event_t arm_a76_events[] = {
+	{ "l1d_cache_rd",		0x40 },
+	{ "l1d_cache_wr",		0x41 },
+	{ "l1d_cache_refill_rd",	0x42 },
+	{ "l1d_cache_refill_wr",	0x43 },
+	{ "l1d_cache_refill_inner",	0x44 },
+	{ "l1d_cache_refill_outer",	0x45 },
+	{ "l1d_cache_wb_victim",	0x46 },
+	{ "l1d_cache_wb_clean",		0x47 },
+	{ "l1d_cache_inval",		0x48 },
+	{ "l1d_tlb_refill_rd",		0x4c },
+	{ "l1d_tlb_refill_wr",		0x4d },
+	{ "l1d_tlb_rd",			0x4e },
+	{ "l1d_tlb_wr",			0x4f },
+	{ "l2d_cache_rd",		0x50 },
+	{ "l2d_cache_wr",		0x51 },
+	{ "l2d_cache_refill_rd",	0x52 },
+	{ "l2d_cache_refill_wr",	0x53 },
+	{ "l2d_cache_wb_victim",	0x56 },
+	{ "l2d_cache_wb_clean",		0x57 },
+	{ "l2d_cache_inval",		0x58 },
+	{ "l2d_tlb_refill_rd",		0x5c },
+	{ "l2d_tlb_refill_wr",		0x5d },
+	{ "l2d_tlb_rd",			0x5e },
+	{ "l2d_tlb_wr",			0x5f },
+	{ "bus_access_rd",		0x60 },
+	{ "bus_access_wr",		0x61 },
+	{ "mem_access_rd",		0x66 },
+	{ "mem_access_wr",		0x67 },
+	{ "unaligned_ld_spec",		0x68 },
+	{ "unaligned_st_spec",		0x69 },
+	{ "unaligned_ldst_spec",	0x6a },
+	{ "ldrex_spec",			0x6c },
+	{ "strex_pass_spec",		0x6d },
+	{ "strex_fail_spec",		0x6e },
+	{ "strex_spec",			0x6f },
+	{ "ld_spec",			0x70 },
+	{ "st_spec",			0x71 },
+	{ "ldst_spec",			0x72 },
+	{ "dp_spec",			0x73 },
+	{ "ase_spec",			0x74 },
+	{ "vfp_spec",			0x75 },
+	{ "pc_write_spec",		0x76 },
+	{ "crypto_spec",		0x77 },
+	{ "br_immed_spec",		0x78 },
+	{ "br_return_spec",		0x79 },
+	{ "br_indirect_spec",		0x7a },
+	{ "isb_spec",			0x7c },
+	{ "dsb_spec",			0x7d },
+	{ "dmb_spec",			0x7e },
+	{ "exc_undef",			0x81 },
+	{ "exc_svc",			0x82 },
+	{ "exc_pabort",			0x83 },
+	{ "exc_dabort",			0x84 },
+	{ "exc_irq",			0x86 },
+	{ "exc_fiq",			0x87 },
+	{ "exc_smc",			0x88 },
+	{ "exc_hvc",			0x8a },
+	{ "exc_trap_pabort",		0x8b },
+	{ "exc_trap_dabort",		0x8c },
+	{ "exc_trap_other",		0x8d },
+	{ "exc_trap_irq",		0x8e },
+	{ "exc_trap_fiq",		0x8f },
+	{ "rc_ld_spec",			0x90 },
+	{ "rc_st_spec",			0x91 },
+	{ "l3d_cache_rd",		0xa0 },
+	{ NULL,				0 }
+};
+
+/*
+ * Cortex-A55 implementation defined events, from the processor's Technical
+ * Reference Manual (as listed in Linux's perf event tables).  They are not
+ * in PMCEID0/1_EL0, so the table is chosen from MIDR_EL1.
+ */
+static const arm_event_t arm_a55_events[] = {
+	{ "l1d_cache_rd",		0x40 },
+	{ "l1d_cache_wr",		0x41 },
+	{ "l1d_cache_refill_rd",	0x42 },
+	{ "l1d_cache_refill_wr",	0x43 },
+	{ "l1d_cache_refill_inner",	0x44 },
+	{ "l1d_cache_refill_outer",	0x45 },
+	{ "l2d_cache_rd",		0x50 },
+	{ "l2d_cache_wr",		0x51 },
+	{ "l2d_cache_refill_rd",	0x52 },
+	{ "l2d_cache_refill_wr",	0x53 },
+	{ "bus_access_rd",		0x60 },
+	{ "bus_access_wr",		0x61 },
+	{ "mem_access_rd",		0x66 },
+	{ "mem_access_wr",		0x67 },
+	{ "ld_spec",			0x70 },
+	{ "st_spec",			0x71 },
+	{ "ldst_spec",			0x72 },
+	{ "dp_spec",			0x73 },
+	{ "ase_spec",			0x74 },
+	{ "vfp_spec",			0x75 },
+	{ "pc_write_spec",		0x76 },
+	{ "crypto_spec",		0x77 },
+	{ "br_immed_spec",		0x78 },
+	{ "br_return_spec",		0x79 },
+	{ "br_indirect_spec",		0x7a },
+	{ "exc_irq",			0x86 },
+	{ "exc_fiq",			0x87 },
+	{ "l3d_cache_rd",		0xa0 },
+	{ "l3d_cache_refill_rd",	0xa2 },
+	{ "l3d_cache_refill_prefetch",	0xc0 },
+	{ "l2d_cache_refill_prefetch",	0xc1 },
+	{ "l1d_cache_refill_prefetch",	0xc2 },
+	{ "l2d_ws_mode",		0xc3 },
+	{ "l1d_ws_mode_entry",		0xc4 },
+	{ "l1d_ws_mode",		0xc5 },
+	{ "predecode_error",		0xc6 },
+	{ "l3d_ws_mode",		0xc7 },
+	{ "br_cond_pred",		0xc9 },
+	{ "br_indirect_mis_pred",	0xca },
+	{ "br_indirect_addr_mis_pred",	0xcb },
+	{ "br_cond_mis_pred",		0xcc },
+	{ "br_indirect_addr_pred",	0xcd },
+	{ "br_return_addr_pred",	0xce },
+	{ "br_return_addr_mis_pred",	0xcf },
+	{ "l2d_llwalk_tlb",		0xd0 },
+	{ "l2d_llwalk_tlb_refill",	0xd1 },
+	{ "l2d_l2walk_tlb",		0xd2 },
+	{ "l2d_l2walk_tlb_refill",	0xd3 },
+	{ "l2d_s2_tlb",			0xd4 },
+	{ "l2d_s2_tlb_refill",		0xd5 },
+	{ "l2d_cache_stash_dropped",	0xd6 },
+	{ "stall_frontend_cache",	0xe1 },
+	{ "stall_frontend_tlb",		0xe2 },
+	{ "stall_frontend_pderr",	0xe3 },
+	{ "stall_backend_ilock",	0xe4 },
+	{ "stall_backend_ilock_agu",	0xe5 },
+	{ "stall_backend_ilock_fpu",	0xe6 },
+	{ "stall_backend_ld",		0xe7 },
+	{ "stall_backend_st",		0xe8 },
+	{ "stall_backend_ld_cache",	0xe9 },
+	{ "stall_backend_ld_tlb",	0xea },
+	{ "stall_backend_st_stb",	0xeb },
+	{ "stall_backend_st_tlb",	0xec },
+	{ NULL,				0 }
+};
+
 typedef struct arm_pcbe_config {
 	uint_t		apc_picno;
 	uint64_t	apc_evtyper;	/* event and filter (cycles: filter) */
@@ -218,8 +365,9 @@ static uint64_t arm_ceid;		/* bit n: common event n is there */
 static char *arm_evlist;		/* events for the chained pairs */
 static size_t arm_evlist_sz;
 static char arm_cyclist[] = "cpu_cycles,PAPI_tot_cyc";
+static const arm_event_t *arm_impl_events;	/* this core's, or NULL */
 
-static const char arm_pcbe_impl_str[] = "Arm PMUv3";
+static char arm_pcbe_impl_str[40] = "Arm PMUv3";
 static const char arm_pcbe_cpuref_str[] = "See the chapter \"The Performance "
 	"Monitors Extension\" in the Arm Architecture Reference Manual for "
 	"A-profile architecture, and the Technical Reference Manual of the "
@@ -341,7 +489,17 @@ arm_pairs_mask(void)
 static boolean_t
 arm_event_present(uint_t num)
 {
-	return (num < 64 && (arm_ceid & (1ULL << num)) != 0);
+	const arm_event_t *evp;
+
+	if (num < 64)
+		return ((arm_ceid & (1ULL << num)) != 0);
+	if (arm_impl_events == NULL)
+		return (B_FALSE);
+	for (evp = arm_impl_events; evp->ae_name != NULL; evp++) {
+		if (evp->ae_num == num)
+			return (B_TRUE);
+	}
+	return (B_FALSE);
 }
 
 static const arm_event_t *
@@ -366,7 +524,9 @@ arm_event_number(const char *event, uint_t *nump, boolean_t *rawp)
 
 	*rawp = B_FALSE;
 	if ((evp = arm_find_event(arm_events, event)) != NULL ||
-	    (evp = arm_find_event(arm_generic_events, event)) != NULL) {
+	    (evp = arm_find_event(arm_generic_events, event)) != NULL ||
+	    (arm_impl_events != NULL &&
+	    (evp = arm_find_event(arm_impl_events, event)) != NULL)) {
 		if (!arm_event_present(evp->ae_num))
 			return (B_FALSE);
 		*nump = evp->ae_num;
@@ -395,9 +555,10 @@ arm_evlist_add(char **pp, const char *name)
 static int
 arm_pcbe_init(void)
 {
-	uint64_t pmcr;
+	uint64_t pmcr, midr;
 	uint_t pmuver;
 	const arm_event_t *evp;
+	const char *core = NULL;
 	char *p;
 
 	pmuver = ID_AA64DFR0_PMUVER(read_id_aa64dfr0());
@@ -407,6 +568,28 @@ arm_pcbe_init(void)
 	pmcr = read_pmcr();
 	arm_ceid = (read_pmceid0() & 0xffffffffULL) |
 	    (read_pmceid1() << 32);
+
+	/*
+	 * The implementation defined events of the cores we know.  Every CPU
+	 * is assumed to be the same core as this one.
+	 */
+	__asm__ __volatile__("mrs %0, midr_el1":"=r"(midr));
+	if (MIDR_IMPL(midr) == MIDR_IMPL_ARM) {
+		switch (MIDR_PART(midr)) {
+		case MIDR_PART_ARM_CORTEX_A76:
+			arm_impl_events = arm_a76_events;
+			core = "Cortex-A76";
+			break;
+		case MIDR_PART_ARM_CORTEX_A55:
+			arm_impl_events = arm_a55_events;
+			core = "Cortex-A55";
+			break;
+		}
+	}
+	if (core != NULL) {
+		(void) snprintf(arm_pcbe_impl_str, sizeof (arm_pcbe_impl_str),
+		    "Arm PMUv3 (%s)", core);
+	}
 
 	/*
 	 * Without CHAIN there are no 64-bit event counters, and only the
@@ -431,6 +614,9 @@ arm_pcbe_init(void)
 		if (arm_event_present(evp->ae_num))
 			arm_evlist_sz += strlen(evp->ae_name) + 1;
 	}
+	for (evp = arm_impl_events; evp != NULL && evp->ae_name != NULL;
+	    evp++)
+		arm_evlist_sz += strlen(evp->ae_name) + 1;
 
 	arm_evlist = kmem_zalloc(arm_evlist_sz, KM_SLEEP);
 	p = arm_evlist;
@@ -442,6 +628,9 @@ arm_pcbe_init(void)
 		if (arm_event_present(evp->ae_num))
 			arm_evlist_add(&p, evp->ae_name);
 	}
+	for (evp = arm_impl_events; evp != NULL && evp->ae_name != NULL;
+	    evp++)
+		arm_evlist_add(&p, evp->ae_name);
 	if (p != arm_evlist)
 		p[-1] = '\0';	/* the trailing comma */
 
