@@ -547,8 +547,7 @@ usbecm_m_stat(void *arg, uint_t stat, uint64_t *val)
 	}
 	mutex_exit(&ecmp->ecm_mutex);
 
-	rval = usbecm_get_statistics(ecmp,
-	    ECM_STAT_SELECTOR(fs), &stats);
+	rval = usbecm_get_statistics(ecmp, fs, &stats);
 	if (rval != USB_SUCCESS) {
 		mutex_enter(&ecmp->ecm_mutex);
 		switch (stat) {
@@ -3179,29 +3178,49 @@ usbecm_ctrl_read(usbecm_state_t *ecmp, uchar_t request,
 	    &cr, &cb_flags, 0));
 }
 
-/* Get specific statistic data from device */
+/*
+ * Get specific statistic data from device. fs is the statistic's bit in
+ * bmEthernetStatistics (CDC ECM 1.2, Table 4); the GetEthernetStatistic
+ * request takes the feature selector, which is one higher (Table 9), in
+ * wValue.
+ */
 static int
 usbecm_get_statistics(usbecm_state_t *ecmp, uint32_t fs, uint32_t *stat_data)
 {
 	mblk_t *data = NULL;
 	uint32_t stat;
+	boolean_t collected;
 
 	/* first check to see if this stat is collected by device */
-	if ((ecmp->ecm_compatibility == B_TRUE) &&
-	    (ecmp->ecm_desc.bmEthernetStatistics & ECM_STAT_CAP_MASK(fs))) {
-		if (usbecm_ctrl_read(ecmp, CDC_ECM_GET_ETH_STAT,
-		    ecmp->ecm_ctrl_if_no, &data, 4) != USB_SUCCESS) {
+	mutex_enter(&ecmp->ecm_mutex);
+	collected = (ecmp->ecm_compatibility == B_TRUE) &&
+	    (ecmp->ecm_desc.bmEthernetStatistics & ECM_STAT_CAP_MASK(fs));
+	mutex_exit(&ecmp->ecm_mutex);
+	if (!collected)
+		return (USB_FAILURE);
 
-			return (USB_FAILURE);
-		}
-		stat = (data->b_rptr[3] << 24) | (data->b_rptr[2] << 16) |
-		    (data->b_rptr[1] << 8) | (data->b_rptr[0]);
-		*stat_data = stat;
-
+	if (usbecm_ctrl_read(ecmp, CDC_ECM_GET_ETH_STAT,
+	    ECM_STAT_SELECTOR(fs), &data, 4) != USB_SUCCESS ||
+	    data == NULL || MBLKL(data) < 4) {
+		/*
+		 * Some devices advertise statistics that they then refuse
+		 * (stall). Don't ask for this one again; the caller falls
+		 * back to the driver's own counters.
+		 */
 		freemsg(data);
+		mutex_enter(&ecmp->ecm_mutex);
+		ecmp->ecm_desc.bmEthernetStatistics &= ~ECM_STAT_CAP_MASK(fs);
+		mutex_exit(&ecmp->ecm_mutex);
+		USB_DPRINTF_L3(PRINT_MASK_OPS, ecmp->ecm_lh,
+		    "usbecm_get_statistics: statistic %u not available", fs);
 
-		return (USB_SUCCESS);
+		return (USB_FAILURE);
 	}
+	stat = (data->b_rptr[3] << 24) | (data->b_rptr[2] << 16) |
+	    (data->b_rptr[1] << 8) | (data->b_rptr[0]);
+	*stat_data = stat;
 
-	return (USB_FAILURE);
+	freemsg(data);
+
+	return (USB_SUCCESS);
 }
