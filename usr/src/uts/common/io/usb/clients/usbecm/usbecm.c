@@ -2827,6 +2827,8 @@ usbecm_usb_init(usbecm_state_t *ecmp)
 
 	if ((strcmp(ddi_binding_name(ecmp->ecm_dip),
 	    "usbif,class2.6") == 0) ||
+	    (strcmp(ddi_binding_name(ecmp->ecm_dip),
+	    "usbia,class2.6") == 0) ||
 	    ((strcmp(ddi_binding_name(ecmp->ecm_dip),
 	    "usb,class2.6.0") == 0))) {
 		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
