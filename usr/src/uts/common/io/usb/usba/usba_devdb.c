@@ -354,7 +354,8 @@ usb_devdb_compare_pathnames(char *p1, char *p2)
 			 * At this point hubd knows: ../hubd@P/device@P
 			 * while user will specify  ..../hubd@P/keyboard@P
 			 * First compare till .../hubd@P
-			 * Second compare is just P in "device@P"
+			 * Second compare is just P in "device@P": the whole
+			 * port, in hex, not only its last digit.
 			 */
 			ustr = strrchr(p2, '/');
 			hstr = strrchr(p1, '/');
@@ -369,13 +370,18 @@ usb_devdb_compare_pathnames(char *p1, char *p2)
 				return (+1);
 			} else {
 				/* now compare the ports */
-				hstr = p1 + strlen(p1) -1;
-				ustr = p2 + strlen(p2) -1;
+				hstr = strchr(hstr != NULL ? hstr : p1, '@');
+				ustr = strchr(ustr != NULL ? ustr : p2, '@');
+				if (hstr == NULL || ustr == NULL) {
+					rval = strcmp(p1, p2);
+				} else {
+					rval = strcmp(hstr + 1, ustr + 1);
+				}
 
-				if (*hstr < *ustr) {
+				if (rval < 0) {
 
 					return (-1);
-				} else if (*hstr > *ustr) {
+				} else if (rval > 0) {
 
 					return (+1);
 				} else {

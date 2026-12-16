@@ -5685,9 +5685,10 @@ hubd_select_device_configuration(hubd_t *hubd, usb_port_t port,
 
 	/*
 	 * We haven't initialized the node and it doesn't have an address
-	 * yet. Append port number to the physical pathname
+	 * yet. Append port number to the physical pathname, in hex like the
+	 * unit address the node will get (and the path cfgadm saves).
 	 */
-	(void) sprintf(pathname, "%s@%d", tmp_path, port);
+	(void) sprintf(pathname, "%s@%x", tmp_path, port);
 
 	USB_DPRINTF_L3(DPRINT_MASK_HOTPLUG, hubd->h_log_handle,
 	    "hubd_select_device_configuration: Device=%s\n\t"
