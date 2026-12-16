@@ -730,7 +730,9 @@ usage(FILE *fp)
 	    "       efibootmgr -t SECONDS | -T\n"
 	    "       efibootmgr {-a | -A} -b NNNN\n"
 	    "       efibootmgr -f | -F\n"
-	    "Boot entry numbers are four hexadecimal digits.\n");
+	    "Boot entry numbers are four hexadecimal digits.\n"
+	    "-p is the slice of the EFI System Partition on disk, counted "
+	    "from 0;\nwithout it the ESP is found automatically.\n");
 }
 
 int
