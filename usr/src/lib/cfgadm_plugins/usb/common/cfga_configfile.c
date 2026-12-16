@@ -664,10 +664,9 @@ usb_cmp_rec(usb_configrec_t *cfg_rec, usb_configrec_t *user_rec)
 				 * hubd knows: ../hubd@P/device@P while user
 				 * will specify ..../hubd@P/keyboard@P
 				 * First compare till .../hubd@P
-				 * Second compare is just P in "device@P"
-				 *
-				 * XXX: note that we assume P as one character
-				 * as there are no 2 digit hubs in the market.
+				 * Second compare is just P in "device@P": the
+				 * whole port (in hex), not only its last digit,
+				 * since root hubs can have ten or more ports.
 				 */
 				ustr = strrchr(user_rec->pathname, '/');
 				cstr = strrchr(cfg_rec->pathname, '/');
@@ -675,10 +674,14 @@ usb_cmp_rec(usb_configrec_t *cfg_rec, usb_configrec_t *user_rec)
 				    user_rec->pathname,
 				    MAX(ustr - user_rec->pathname,
 				    cstr - cfg_rec->pathname)) == 0);
-				path = path && (*(user_rec->pathname +
-				    strlen(user_rec->pathname) -1) ==
-					*(cfg_rec->pathname +
-					strlen(cfg_rec->pathname) - 1));
+				ustr = strchr(ustr != NULL ? ustr :
+				    user_rec->pathname, '@');
+				cstr = strchr(cstr != NULL ? cstr :
+				    cfg_rec->pathname, '@');
+				path = path && ((ustr == NULL || cstr == NULL) ?
+				    strcmp(user_rec->pathname,
+				    cfg_rec->pathname) == 0 :
+				    strcmp(ustr + 1, cstr + 1) == 0);
 			} else {
 
 				return (B_FALSE);
