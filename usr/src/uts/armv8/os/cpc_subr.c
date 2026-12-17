@@ -38,6 +38,7 @@
 #include <sys/spl.h>
 #include <sys/bitext.h>
 #include <sys/cpuid.h>
+#include <sys/cpuinfo.h>
 #include <sys/kcpc.h>
 #include <sys/avintr.h>
 #include <sys/byteorder.h>
@@ -57,13 +58,15 @@ extern int kcpc_counts_include_idle; /* Project Private /etc/system variable */
 int kcpc_hw_overflow_intr_installed;
 
 /*
- * The overflow interrupt is a PPI, the same on every CPU, given by the
- * device tree's PMU node as "interrupts" = <type number flags>, type 1 for a
- * PPI.  Only the generic compatible string is looked for: QEMU's virt
+ * The overflow interrupt is a PPI, the same on every CPU.  A device tree
+ * gives it in the PMU node as "interrupts" = <type number flags>, type 1 for
+ * a PPI.  Only the generic compatible string is looked for: QEMU's virt
  * machine has it, and device trees that name only a core's PMU (such as
- * "arm,cortex-a76-pmu") get no interrupt for now.  ACPI's (the GICC entries
- * in the MADT) isn't handled yet either.  Without the interrupt, counting
- * works as before and only overflow notification is missing.
+ * "arm,cortex-a76-pmu") get no interrupt for now.  On ACPI systems each
+ * CPU's GICC entry in the MADT has the interrupt's GSIV, which for a PPI is
+ * its INTID; the one of the CPU the back end loads on is used, as the
+ * handler is registered once for all.  Without the interrupt, counting works
+ * as before and only overflow notification is missing.
  *
  * The level is the one x86 uses for its counter overflow vector: high, but
  * below the cross-call level, as kcpc_hw_overflow_intr() expects.  It is
@@ -74,28 +77,49 @@ int kcpc_hw_overflow_intr_installed;
 #define	PMU_INTR_IPL		14
 #define	PMU_INTR_TYPE_PPI	1
 #define	PMU_GIC_PPI_BASE	16
+#define	PMU_GIC_SPI_BASE	32
+
+/*
+ * The INTID of the overflow interrupt, or -1 if there is none.
+ */
+static int
+kcpc_hw_pmu_intid(void)
+{
+#ifdef _USE_FDT
+	pnode_t node;
+	uint32_t cells[3];
+
+	node = prom_fdt_find_compatible(prom_rootnode(), "arm,armv8-pmuv3");
+	if (node <= 0 ||
+	    prom_getproplen(node, "interrupts") != (int)sizeof (cells))
+		return (-1);
+
+	(void) prom_getprop(node, "interrupts", (caddr_t)cells);
+	if (ntohl(cells[0]) != PMU_INTR_TYPE_PPI)
+		return (-1);
+
+	return (PMU_GIC_PPI_BASE + (int)ntohl(cells[1]));
+#else
+	uint32_t gsiv = CPU->cpu_m.mcpu_ci->ci_pmu_gsiv;
+
+	if (gsiv < PMU_GIC_PPI_BASE || gsiv >= PMU_GIC_SPI_BASE)
+		return (-1);
+	return ((int)gsiv);
+#endif
+}
 
 static void
 kcpc_hw_add_ovf_intr(void)
 {
-	pnode_t node;
-	uint32_t cells[3];
 	syspic_intr_state_t *state;
 	int intid;
 
 	if (kcpc_hw_overflow_intr_installed)
 		return;
 
-	node = prom_fdt_find_compatible(prom_rootnode(), "arm,armv8-pmuv3");
-	if (node <= 0 ||
-	    prom_getproplen(node, "interrupts") != (int)sizeof (cells))
+	if ((intid = kcpc_hw_pmu_intid()) < 0)
 		return;
 
-	(void) prom_getprop(node, "interrupts", (caddr_t)cells);
-	if (ntohl(cells[0]) != PMU_INTR_TYPE_PPI)
-		return;
-
-	intid = PMU_GIC_PPI_BASE + (int)ntohl(cells[1]);
 	state = syspic_get_state(intid);
 	state->si_edge_triggered = B_FALSE;
 	state->si_prio = PMU_INTR_IPL;
@@ -105,8 +129,8 @@ kcpc_hw_add_ovf_intr(void)
 	    "pmu", intid, NULL, NULL, NULL, NULL) == 0) {
 		syspic_remove_state(intid);
 		mutex_exit(&syspic_intrs_lock);
-		cmn_err(CE_WARN, "!cpc: no overflow interrupt (PPI %u)",
-		    ntohl(cells[1]));
+		cmn_err(CE_WARN, "!cpc: no overflow interrupt (INTID %d)",
+		    intid);
 		return;
 	}
 	mutex_exit(&syspic_intrs_lock);
