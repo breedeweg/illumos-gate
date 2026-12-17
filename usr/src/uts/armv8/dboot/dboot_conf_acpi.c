@@ -155,6 +155,7 @@ fill_xcpuinfo(const ACPI_MADT_GENERIC_INTERRUPT *gicc,
 	xci->xci_parked_addr = 0;
 	xci->xci_cpuif = gicc->CpuInterfaceNumber;
 	xci->xci_uid = gicc->Uid;
+	xci->xci_pmu_gsiv = gicc->PerformanceInterrupt;
 
 	return (0);
 }

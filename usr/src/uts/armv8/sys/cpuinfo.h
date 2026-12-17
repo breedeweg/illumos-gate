@@ -86,6 +86,13 @@ struct cpuinfo {
 	 */
 	uint32_t		ci_uid;
 	/*
+	 * The GSIV of the processor's performance monitors overflow interrupt,
+	 * from the MADT, or 0 if there is none.
+	 *
+	 * Only relevant for ACPI-based systems.
+	 */
+	uint32_t		ci_pmu_gsiv;
+	/*
 	 * The 64-bit physical address of the processor's Parking Protocol
 	 * mailbox.
 	 */

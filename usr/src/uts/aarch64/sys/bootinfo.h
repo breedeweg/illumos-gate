@@ -92,6 +92,7 @@ struct xboot_cpu_info {
 	uint32_t		xci_flags;
 	uint32_t		xci_ppver;
 	uint32_t		xci_uid;
+	uint32_t		xci_pmu_gsiv;	/* ACPI only, 0 if none */
 	int			xci_id;
 };
 

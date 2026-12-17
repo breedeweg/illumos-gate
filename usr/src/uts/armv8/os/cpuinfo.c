@@ -183,6 +183,7 @@ fill_cpuinfo(const struct xboot_cpu_info *xci, struct cpuinfo *ci)
 	ci->ci_parked_addr = xci->xci_parked_addr;
 	ci->ci_cpuif = xci->xci_cpuif;
 	ci->ci_uid = xci->xci_uid;
+	ci->ci_pmu_gsiv = xci->xci_pmu_gsiv;
 	return (0);
 }
 
