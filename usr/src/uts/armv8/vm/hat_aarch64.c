@@ -128,6 +128,15 @@ static pte_t hati_update_pte(htable_t *ht, uint_t entry, pte_t expected,
     pte_t new);
 
 uint_t use_boot_reserve = 1;	/* cleared after early boot process */
+
+/*
+ * Set when the MMU manages the dirty state (FEAT_HAFDBS with dirty state,
+ * TCR_EL1.HD): writable mappings whose ref/mod bits are synced are then
+ * created clean (PTE_DBM | PTE_AP_RO) and count as modified only after a
+ * write.  See PTE_ISWRITABLE() in hat_pte.h.  Clearing it in /etc/system
+ * doesn't help, mmu_init() runs before that is read; set it with kmdb -d.
+ */
+int hat_dbm = 1;
 uint_t can_steal_post_boot = 0;	/* set late in boot to enable stealing */
 
 /*
@@ -329,6 +338,23 @@ mmu_init(void)
 	if (MMFR1_HAFDBS(read_id_aa64mmfr1()) >= MMFR1_FEAT_HAFDBS_HAFDBS) {
 		write_tcr(read_tcr() | TCR_HA);
 		isb();
+	}
+
+	/*
+	 * With the dirty state managed as well (TCR_EL1.HD), a write through
+	 * a PTE_DBM entry clears its PTE_AP_RO instead of taking a permission
+	 * fault.  Writable mappings can then start clean, and a page that was
+	 * only read through one isn't counted as modified: segmap maps file
+	 * pages writable for reads too (UFS directories through fbread(),
+	 * for instance), and without this every such page was written back,
+	 * or tripped an assertion on a read-only UFS.
+	 */
+	if (hat_dbm != 0 && MMFR1_HAFDBS(read_id_aa64mmfr1()) >=
+	    MMFR1_FEAT_HAFDBS_HAFDBS_DIRTY) {
+		write_tcr(read_tcr() | TCR_HD);
+		isb();
+	} else {
+		hat_dbm = 0;
 	}
 
 	mmu.num_level = MMU_PAGE_LEVELS;
@@ -840,12 +866,19 @@ hati_mkpte(pfn_t pfn, uint_t attr, level_t level, uint_t flags)
 	 * makes the page unreadable to whatever cannot take a fault, such as
 	 * DTrace's no-fault loads from user memory (on x86 the hardware sets
 	 * the referenced bit), and the access that made the mapping follows
-	 * anyway.  A writable one with the access flag set counts as
-	 * modified, so that waits for the first access.  hat_pagesync()
-	 * still clears the access flag to track references.
+	 * anyway.  So does a writable one where the MMU manages the dirty
+	 * state: it starts clean (PTE_DBM with PTE_AP_RO) and becomes
+	 * modified when written.  Without that, a writable one with the
+	 * access flag set counts as modified, so that waits for the first
+	 * access.  hat_pagesync() still clears the access flag to track
+	 * references.
 	 */
-	if (!(attr & PROT_WRITE))
+	if (!(attr & PROT_WRITE)) {
 		PTE_SET(pte, PTE_AF);
+	} else if (hat_dbm && !(flags & HAT_LOAD_NOCONSIST) &&
+	    !(attr & HAT_NOSYNC)) {
+		PTE_SET(pte, PTE_DBM | PTE_AP_RO | PTE_AF);
+	}
 
 	if (flags & HAT_LOAD_NOCONSIST)
 		PTE_SET(pte, PTE_NOCONSIST | PTE_AF);
@@ -1052,7 +1085,8 @@ hati_sync_pte_to_page(page_t *pp, pte_t pte, level_t level)
  * that are allowed to change on a HAT_LOAD_REMAP
  */
 #define	PTE_REMAP_BITS							\
-	(PTE_PFN_MASK | PTE_UXN | PTE_PXN | PTE_AF | PTE_AP_RO | PTE_ATTR_MASK)
+	(PTE_PFN_MASK | PTE_UXN | PTE_PXN | PTE_AF | PTE_AP_RO | PTE_DBM |	\
+	PTE_ATTR_MASK)
 
 
 #define	REMAPASSERT(EX)	if (!(EX)) panic("hati_pte_map: " #EX)
@@ -1113,6 +1147,15 @@ hati_pte_map(
 		rv = -1;
 		goto done;
 	}
+
+	/*
+	 * A mapping the hardware made dirty may be replaced by one that
+	 * pte_set() can't keep dirty (a read-only one): record the
+	 * modification in the page first.
+	 */
+	if (is_consist && PTE_ISDIRTY_DBM(old_pte) &&
+	    PTE2PFN(old_pte, l) == PTE2PFN(pte, l))
+		hati_sync_pte_to_page(pp, old_pte, l);
 
 	/*
 	 * If the mapping didn't change there is nothing more to do.
@@ -2119,6 +2162,8 @@ try_again:
 		if (flags == HAT_SYNC_ZERORM) {
 			new = pte;
 			PTE_CLR(new, PTE_AF);
+			if (PTE_GET(new, PTE_DBM))
+				PTE_SET(new, PTE_AP_RO);	/* clean */
 			pte = hati_update_pte(ht, entry, pte, new);
 			if (pte != 0) {
 				hm_exit(pp);
@@ -2174,7 +2219,7 @@ hat_getattr(hat_t *hat, caddr_t addr, uint_t *attr)
 	}
 
 	*attr = PROT_READ;
-	if (!PTE_GET(pte, PTE_AP_RO))
+	if (PTE_ISWRITABLE(pte))
 		*attr |= PROT_WRITE;
 	if (PTE_GET(pte, PTE_AP_USER)) {
 		*attr |= PROT_USER;
@@ -2219,6 +2264,7 @@ hat_updateattr(hat_t *hat, caddr_t addr, size_t len, uint_t attr, int what)
 	uint_t		entry;
 	pte_t		oldpte, newpte;
 	page_t		*pp;
+	boolean_t	wr;
 
 	ASSERT(IS_PAGEALIGNED(vaddr));
 	ASSERT(IS_PAGEALIGNED(eaddr));
@@ -2237,6 +2283,7 @@ try_again:
 		hm_enter(pp);
 
 		newpte = oldpte;
+		wr = PTE_ISWRITABLE(oldpte);
 		/*
 		 * We found a page table entry in the desired range,
 		 * figure out the new attributes.
@@ -2244,7 +2291,7 @@ try_again:
 		switch (what) {
 		case HAT_SET_ATTR:
 			if (attr & PROT_WRITE)
-				newpte &= ~PTE_AP_RO;
+				wr = B_TRUE;
 			if (attr & HAT_NOSYNC)
 				newpte |= PTE_NOSYNC;
 			if (attr & PROT_EXEC)
@@ -2260,10 +2307,7 @@ try_again:
 
 			// fall through
 		case HAT_CHG_PROT:
-			if (attr & PROT_WRITE)
-				newpte &= ~PTE_AP_RO;
-			else
-				newpte |= PTE_AP_RO;
+			wr = (attr & PROT_WRITE) != 0;
 			newpte |= (PTE_GET(oldpte, PTE_AP_USER) ?
 			    PTE_PXN : PTE_UXN);
 			if (attr & PROT_EXEC)
@@ -2276,13 +2320,30 @@ try_again:
 
 		case HAT_CLR_ATTR:
 			if (attr & PROT_WRITE)
-				newpte |= PTE_AP_RO;
+				wr = B_FALSE;
 			if (attr & HAT_NOSYNC)
 				newpte &= ~PTE_SOFTWARE;
 			if (attr & PROT_EXEC)
 				newpte |= (PTE_GET(oldpte, PTE_AP_USER) ?
 				    PTE_UXN : PTE_PXN);
 			break;
+		}
+
+		/*
+		 * Write permission: see PTE_ISWRITABLE().  A mapping that
+		 * becomes writable starts clean where the hardware manages
+		 * the dirty state, and one already writable keeps its state.
+		 * Removing write permission, or syncing no more, is a change
+		 * hati_update_pte() records the modified state for.
+		 */
+		if (!wr) {
+			newpte |= PTE_AP_RO;
+			newpte &= ~PTE_DBM;
+		} else if (hat_dbm &&
+		    PTE_GET(newpte, PTE_SOFTWARE) < PTE_NOSYNC) {
+			newpte |= PTE_DBM;	/* PTE_AP_RO set: clean */
+		} else {
+			newpte &= ~(PTE_AP_RO | PTE_DBM);
 		}
 
 		/*
@@ -2647,7 +2708,7 @@ not_shared:
 			ASSERT(pp != NULL);
 
 			prot = PROT_USER | PROT_READ | HAT_STORECACHING_OK;
-			if (!PTE_GET(pte, PTE_AP_RO))
+			if (PTE_ISWRITABLE(pte))
 				prot |= PROT_WRITE;
 			if (PTE_GET(pte, PTE_AP_USER)) {
 				if (!PTE_GET(pte, PTE_UXN))
@@ -2790,7 +2851,7 @@ next_size:
 			 * Is this mapping of interest?
 			 */
 			if (PTE2PFN(old, ht->ht_level) != pp->p_pagenum ||
-			    PTE_GET(old, PTE_AP_RO))
+			    !PTE_ISWRITABLE(old))
 				break;
 
 			/*
@@ -2798,7 +2859,7 @@ next_size:
 			 * calls to ensure any executing TLBs see cleared bits.
 			 */
 			new = old;
-			PTE_CLR(new, PTE_AF);
+			PTE_CLR(new, PTE_AF | PTE_DBM);
 			PTE_SET(new, PTE_AP_RO);
 			old = hati_update_pte(ht, entry, old, new);
 			if (old != 0)
@@ -3298,6 +3359,8 @@ try_again:
 			 */
 			new = old;
 			PTE_CLR(new, PTE_AF);
+			if (PTE_GET(new, PTE_DBM))
+				PTE_SET(new, PTE_AP_RO);	/* clean */
 			old = hati_update_pte(ht, entry, old, new);
 			if (old != 0)
 				goto try_again;

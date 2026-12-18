@@ -64,6 +64,22 @@ typedef int8_t level_t;
 #define	PTE_ISVALID(pte)	((pte) & PTE_VALID)
 #define	PTE_EQUIV(a, b)		(((a) | PTE_AF) == ((b) | PTE_AF))
 
+/*
+ * Write permission and the modified state.  Where the hardware manages the
+ * dirty state (FEAT_HAFDBS, TCR_EL1.HD; see hat_dbm), a writable mapping
+ * whose ref/mod bits are synced starts as PTE_DBM | PTE_AP_RO: writable but
+ * clean.  The first write makes the MMU clear PTE_AP_RO (it sets PTE_AF as
+ * well), so such an entry is modified exactly when PTE_AP_RO is clear, like
+ * the dirty bit on x86.  Every other writable mapping has PTE_AP_RO clear and
+ * no PTE_DBM, and counts as modified once accessed (PTE_AF set), which is all
+ * that can be told without the hardware.  Either way an entry is modified
+ * when it has PTE_AF set and PTE_AP_RO clear.
+ */
+#define	PTE_ISWRITABLE(pte)	\
+	(!((pte) & PTE_AP_RO) || ((pte) & PTE_DBM) != 0)
+#define	PTE_ISDIRTY_DBM(pte)	\
+	(((pte) & (PTE_DBM | PTE_AP_RO)) == PTE_DBM)
+
 extern __GNU_INLINE boolean_t
 PTE_ISTABLE(uint64_t pte, uint_t level)
 {

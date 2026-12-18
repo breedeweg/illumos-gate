@@ -1663,6 +1663,12 @@ pte_set(htable_t *ht, uint_t entry, pte_t new, void *ptr)
 		n = new;
 		if (PTE_ISVALID(n) && PTE2ADDR(prev, l) == PTE2ADDR(new, l)) {
 			n |= prev & PTE_AF;
+			/*
+			 * A clean writable mapping replacing a dirty one
+			 * keeps it dirty, as x86 keeps PT_MOD here.
+			 */
+			if (PTE_ISDIRTY_DBM(prev) && (n & PTE_DBM))
+				n &= ~PTE_AP_RO;
 		}
 
 		/*
