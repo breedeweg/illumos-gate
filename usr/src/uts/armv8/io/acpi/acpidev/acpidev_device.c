@@ -73,6 +73,7 @@ static char *acpidev_device_well_known_hids[] = {
 	ACPIDEV_HID_NS16550,		/* asy(4D) */
 	ACPIDEV_HID_XHCI,		/* xhci(4D), on a platform bus */
 	ACPIDEV_HID_EHCI,		/* ehci(4D), on a platform bus */
+	"RKCP0D40",			/* sdhost(4D): Rockchip RK356x eMMC */
 	ACPIDEV_HID_GED,
 	ACPIDEV_HID_PWRBTN,
 };
