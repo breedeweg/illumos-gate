@@ -18,7 +18,7 @@ include $(SRC)/boot/Makefile.inc
 
 install:
 
-SRCS += efi_mmio_uart.c mmio_uart.c pl011.c
+SRCS += efi_mmio_uart.c mmio_uart.c ns16550.c pl011.c
 OBJS=	$(SRCS:%.c=%.o)
 
 CPPFLAGS += -I.

@@ -452,6 +452,19 @@ mmio_uart_probe(struct console *cp)
 			}
 
 			setenv("bcons.uart.name", cp->c_name, 1);
+
+			if (uart->mu_reg_width != 0) {
+				if (asprintf(&val, "%u",
+				    uart->mu_reg_shift) > 0) {
+					setenv("bcons.uart.reg_shift", val, 1);
+					free(val);
+				}
+				if (asprintf(&val, "%u",
+				    uart->mu_reg_width) > 0) {
+					setenv("bcons.uart.reg_width", val, 1);
+					free(val);
+				}
+			}
 		}
 	}
 

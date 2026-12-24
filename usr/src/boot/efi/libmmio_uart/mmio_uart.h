@@ -144,6 +144,13 @@ typedef struct {
 	uint32_t mu_serial_idx;
 	char *mu_fwname;
 	uint32_t mu_flags;
+	/*
+	 * Register stride (log2) and access width in bytes, for UARTs whose
+	 * register layout isn't implied by the type (NS16550). Zero width
+	 * means the type's natural layout.
+	 */
+	uint32_t mu_reg_shift;
+	uint32_t mu_reg_width;
 } mmio_uart_t;
 
 
