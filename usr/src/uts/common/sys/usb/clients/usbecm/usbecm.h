@@ -130,6 +130,25 @@ struct usbecm_state {
 	mblk_t			*ecm_rcv_queue; /* receive queue */
 	int			ecm_tx_cnt;
 
+	/* CDC NCM (subclass 13): frames go in NTBs, NCM 1.0 section 3 */
+	boolean_t		ecm_ncm;	/* an NCM function */
+	uint8_t			ecm_ncm_caps;	/* bmNetworkCapabilities */
+	uint32_t		ecm_ntb_in_max;	/* receive NTB, each request */
+	uint32_t		ecm_ntb_in_dev;	/* the function's largest */
+	uint32_t		ecm_ntb_out_max; /* transmit NTB */
+	uint16_t		ecm_ntb_out_div; /* datagram offset modulus */
+	uint16_t		ecm_ntb_out_rem; /* and remainder */
+	uint16_t		ecm_ntb_out_align; /* NDP alignment */
+	uint16_t		ecm_ntb_out_dgrams; /* datagrams per NTB */
+	uint16_t		ecm_ntb_seq;	/* NTH16 wSequence */
+	boolean_t		ecm_ntb_ndp_first; /* NDP before the frames */
+	mblk_t			*ecm_txq_head;	/* frames for the next NTB */
+	mblk_t			*ecm_txq_tail;
+	int			ecm_txq_n;
+	size_t			ecm_txq_end;	/* end of its last datagram */
+	boolean_t		ecm_tx_busy;	/* an NTB is being sent */
+	boolean_t		ecm_tx_blocked;	/* frames handed back to mac */
+
 	void			*ecm_priv; /* device private data */
 	struct usbecm_ds_ops    *ecm_ds_ops;
 };
@@ -238,6 +257,22 @@ enum {
 #define	CDC_ECM_GET_ETH_PM_FLT		0x42
 #define	CDC_ECM_SET_ETH_PKT_FLT		0x43
 #define	CDC_ECM_GET_ETH_STAT		0x44
+
+/* NCM 1.0: functional descriptor, requests (Table 6-2), NTB structures */
+#define	CDC_NCM_DESCR_TYPE_NCM		0x1a
+#define	CDC_NCM_CAP_NTB_INPUT_8		(1<<5)	/* 8-byte SetNtbInputSize */
+#define	CDC_NCM_GET_NTB_PARAMETERS	0x80
+#define	CDC_NCM_SET_NTB_INPUT_SIZE	0x86
+#define	CDC_NCM_GET_MAX_DATAGRAM_SIZE	0x87
+#define	CDC_NCM_SET_MAX_DATAGRAM_SIZE	0x88
+#define	CDC_NCM_CAP_MAX_DATAGRAM	(1<<3)	/* Get/SetMaxDatagramSize */
+#define	CDC_NCM_NTB_PARAMS_LEN		28
+#define	CDC_NCM_NTB16_SUPPORTED		(1<<0)
+#define	CDC_NCM_NTH16_SIG		0x484d434e	/* "NCMH" */
+#define	CDC_NCM_NTH16_LEN		12
+#define	CDC_NCM_NDP16_SIG_NOCRC		0x304d434e	/* "NCM0" */
+#define	CDC_NCM_NDP16_SIG_CRC		0x314d434e	/* "NCM1" */
+#define	CDC_NCM_NDP16_MIN		16
 
 /* ECM Ethernet Pakcet Filter Bitmap, Table 8 */
 #define	CDC_ECM_PKT_TYPE_PROMISC	(1<<0)

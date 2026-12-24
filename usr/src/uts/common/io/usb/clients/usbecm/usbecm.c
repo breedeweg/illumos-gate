@@ -103,6 +103,13 @@ static int	usbecm_ctrl_write(usbecm_state_t *ecmp, uchar_t request,
     uint16_t value, mblk_t **data);
 static int	usbecm_send_data(usbecm_state_t *ecmp, mblk_t *data);
 static int	usbecm_send_zero_data(usbecm_state_t *ecmp);
+static int	usbecm_ncm_init(usbecm_state_t *ecmp);
+static int	usbecm_set_data_alt(usbecm_state_t *ecmp, uint_t alt);
+static int	usbecm_ncm_start(usbecm_state_t *ecmp);
+static mblk_t	*usbecm_ncm_rx(usbecm_state_t *ecmp, mblk_t *data,
+    struct usbecm_statistics *st);
+static mblk_t	*usbecm_ncm_tx(usbecm_state_t *ecmp, mblk_t *mp);
+static void	usbecm_ncm_tx_kick(usbecm_state_t *ecmp);
 static int	usbecm_get_statistics(usbecm_state_t *ecmp, uint32_t fs,
     uint32_t *stat_data);
 
@@ -137,6 +144,23 @@ static uint_t   usbecm_instance_debug = (uint_t)-1;
  * we set a upper limit for the transfer queue length.
  */
 static	int	usbecm_tx_max = 32;
+
+/*
+ * NCM: the largest NTBs we ask for (receive) and build (transmit), at most
+ * what the function reports; how many transmit NTBs may be in USBA at a time
+ * (frames wait in the next NTB meanwhile, which is what batches them); and the
+ * most datagrams in one transmit NTB.
+ */
+static	uint32_t	usbecm_ncm_rx_ntb = 16384;
+static	uint32_t	usbecm_ncm_tx_ntb = 16384;
+static	int		usbecm_ncm_tx_inflight = 3;
+static	int		usbecm_ncm_tx_dgrams = 32;
+/*
+ * Where a transmit NTB's NDP goes: after the header, with room for
+ * usbecm_ncm_tx_dgrams entries, and the frames after it, as Linux's cdc_ncm
+ * does (1, and the layout functions expect); or after the frames (0).
+ */
+static	int		usbecm_ncm_ndp_first = 1;
 /*
  * Bulk in requests kept outstanding. ECM sends one frame per transfer, ended
  * by a short packet; with a single request (of one packet) the link ran at the
@@ -988,6 +1012,13 @@ usbecm_m_tx(void *arg, mblk_t *mp)
 
 	(void) usb_serialize_access(ecmp->ecm_ser_acc, USB_WAIT, 0);
 
+	if (ecmp->ecm_ncm) {
+		mp = usbecm_ncm_tx(ecmp, mp);
+		usb_release_access(ecmp->ecm_ser_acc);
+
+		return (mp);
+	}
+
 	/*
 	 * To make use of the device maximum capability,
 	 * concatenate msg blocks in a msg to ETHERMAX length.
@@ -1065,6 +1096,30 @@ usbecm_bulkin_cb(usb_pipe_handle_t pipe, usb_bulk_req_t *req)
 	 */
 	if ((ecmp->ecm_dev_state == USB_DEV_ONLINE) &&
 	    (req->bulk_completion_reason == USB_CR_OK)) {
+		if (ecmp->ecm_ncm) {
+			struct usbecm_statistics st;
+
+			/*
+			 * NCM: each transfer is one NTB of whole frames. Take
+			 * them out without the lock, which transmit
+			 * completions need meanwhile.
+			 */
+			mutex_exit(&ecmp->ecm_mutex);
+			bzero(&st, sizeof (st));
+			mp = (data_len > 0) ? usbecm_ncm_rx(ecmp, data, &st) :
+			    NULL;
+			if (mp != NULL)
+				mac_rx(ecmp->ecm_mh, NULL, mp);
+			mutex_enter(&ecmp->ecm_mutex);
+			ecmp->ecm_stat.es_ipackets += st.es_ipackets;
+			ecmp->ecm_stat.es_ibytes += st.es_ibytes;
+			ecmp->ecm_stat.es_ierrors += st.es_ierrors;
+			ecmp->ecm_stat.es_multircv += st.es_multircv;
+			ecmp->ecm_stat.es_brdcstrcv += st.es_brdcstrcv;
+			freemsg(data);
+			data = NULL;
+			data_len = 0;
+		}
 		if (data_len) {
 			if (ecmp->ecm_rcv_queue == NULL) {
 				ecmp->ecm_rcv_queue = data;
@@ -1180,7 +1235,9 @@ usbecm_rx_start(usbecm_state_t *ecmp)
 	 * whole packets), so that a frame is normally one transfer; longer
 	 * frames are still put together from several.
 	 */
-	if (ecmp->ecm_rx_req_sz == 0) {
+	if (ecmp->ecm_rx_req_sz == 0 && ecmp->ecm_ncm) {
+		ecmp->ecm_rx_req_sz = ecmp->ecm_ntb_in_max;
+	} else if (ecmp->ecm_rx_req_sz == 0) {
 		ecmp->ecm_rx_req_sz = P2ROUNDUP(ETHERMAX + 4,
 		    MAX(ecmp->ecm_bulkin_sz, 1));
 	}
@@ -1257,6 +1314,15 @@ usbecm_bulkout_cb(usb_pipe_handle_t pipe, usb_bulk_req_t *req)
 			need_update = B_TRUE;
 		}
 		ecmp->ecm_tx_cnt--;
+	}
+	if (ecmp->ecm_ncm) {
+		/* send the frames that waited for this NTB */
+		need_update = B_FALSE;
+		usbecm_ncm_tx_kick(ecmp);
+		if (ecmp->ecm_tx_blocked) {
+			ecmp->ecm_tx_blocked = B_FALSE;
+			need_update = B_TRUE;
+		}
 	}
 	mutex_exit(&ecmp->ecm_mutex);
 
@@ -1464,6 +1530,567 @@ usbecm_send_zero_data(usbecm_state_t *ecmp)
 	    "usbecm_send_zero_data: end");
 
 	return (rval);
+}
+
+/*
+ * CDC NCM (Network Control Model, NCM 1.0): the function has the same
+ * interfaces, endpoints, notifications and class requests as ECM, but the
+ * bulk endpoints carry NTBs (NCM Transfer Blocks), each a header (NTH16),
+ * any number of Ethernet frames ("datagrams") and a table of their offsets
+ * and lengths (NDP16). One USB transfer then carries many frames, which is
+ * what lets a USB 3 adapter go faster than USB's per-transfer cost allows.
+ * Only the 16-bit NTB format, without CRCs, which every function supports.
+ */
+static uint16_t
+ncm_get16(const uint8_t *p)
+{
+	return (p[0] | (p[1] << 8));
+}
+
+static uint32_t
+ncm_get32(const uint8_t *p)
+{
+	return (p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24));
+}
+
+static void
+ncm_put16(uint8_t *p, uint16_t v)
+{
+	p[0] = v & 0xff;
+	p[1] = v >> 8;
+}
+
+static void
+ncm_put32(uint8_t *p, uint32_t v)
+{
+	ncm_put16(p, v & 0xffff);
+	ncm_put16(p + 2, v >> 16);
+}
+
+static size_t
+ncm_roundup(size_t x, size_t a)
+{
+	return (((x + a - 1) / a) * a);
+}
+
+/* Where the next transmit datagram goes, after cur (see usbecm_ncm_init()) */
+static size_t
+usbecm_ncm_dgram_off(usbecm_state_t *ecmp, size_t cur)
+{
+	size_t div = ecmp->ecm_ntb_out_div;
+	size_t off = cur - (cur % div) + ecmp->ecm_ntb_out_rem;
+
+	return (off < cur ? off + div : off);
+}
+
+/* The length of an NDP16 with room for n datagrams and its zero entry */
+static size_t
+usbecm_ncm_ndp_len(int n)
+{
+	return (MAX(CDC_NCM_NDP16_MIN, 8 + 4 * (n + 1)));
+}
+
+/* Where a transmit NTB's NDP goes, if its last datagram ends at end */
+static size_t
+usbecm_ncm_ndp_off(usbecm_state_t *ecmp, size_t end)
+{
+	if (ecmp->ecm_ntb_ndp_first)
+		return (ncm_roundup(CDC_NCM_NTH16_LEN,
+		    ecmp->ecm_ntb_out_align));
+
+	return (ncm_roundup(end, ecmp->ecm_ntb_out_align));
+}
+
+/* Where the datagrams of a transmit NTB start: after the NTH, or the NDP */
+static size_t
+usbecm_ncm_data_start(usbecm_state_t *ecmp)
+{
+	if (ecmp->ecm_ntb_ndp_first)
+		return (usbecm_ncm_ndp_off(ecmp, 0) +
+		    usbecm_ncm_ndp_len(ecmp->ecm_ntb_out_dgrams));
+
+	return (CDC_NCM_NTH16_LEN);
+}
+
+/* The length of a transmit NTB of n datagrams, the last ending at end */
+static size_t
+usbecm_ncm_ntb_len(usbecm_state_t *ecmp, size_t end, int n)
+{
+	if (ecmp->ecm_ntb_ndp_first)
+		return (end);
+
+	return (usbecm_ncm_ndp_off(ecmp, end) + usbecm_ncm_ndp_len(n));
+}
+
+/*
+ * Select an altsetting of the data interface. When the function has no
+ * interface association, as the RTL8156's NCM configuration hasn't, we are
+ * bound to the communications interface alone, and usb_set_alt_if() refuses
+ * the data interface (USB_INVALID_PERM). It is ours all the same, as the
+ * Union descriptor says (usbecm_get_descriptors() checked it), and nothing
+ * else can bind to it, so issue the standard SetInterface request ourselves.
+ */
+static int
+usbecm_set_data_alt(usbecm_state_t *ecmp, uint_t alt)
+{
+	usb_cr_t	cr;
+	usb_cb_flags_t	cb_flags;
+	int		rval;
+
+	rval = usb_set_alt_if(ecmp->ecm_dip, ecmp->ecm_data_if_no, alt,
+	    USB_FLAGS_SLEEP, NULL, NULL);
+	if (rval != USB_INVALID_PERM || ecmp->ecm_compatibility != B_TRUE)
+		return (rval);
+
+	return (usb_pipe_sync_ctrl_xfer(ecmp->ecm_dip, ecmp->ecm_def_ph,
+	    USB_DEV_REQ_HOST_TO_DEV | USB_DEV_REQ_TYPE_STANDARD |
+	    USB_DEV_REQ_RCPT_IF, USB_REQ_SET_IF, alt, ecmp->ecm_data_if_no,
+	    0, NULL, 0, &cr, &cb_flags, USB_FLAGS_SLEEP));
+}
+
+/*
+ * Read the function's NTB parameters (GetNtbParameters) and set the size of
+ * the NTBs it sends us (SetNtbInputSize). Both only while the data interface
+ * is in its altsetting 0; selecting altsetting 1 afterwards starts the
+ * function with these sizes and the 16-bit format.
+ */
+static int
+usbecm_ncm_init(usbecm_state_t *ecmp)
+{
+	mblk_t		*data = NULL;
+	uint8_t		*p;
+	uint32_t	in_max, out_max, want;
+	uint16_t	div, rem, align, dgrams;
+
+	/* reset the function's data path, as Linux's cdc_ncm does */
+	(void) usbecm_set_data_alt(ecmp, 1);
+	(void) usbecm_set_data_alt(ecmp, 0);
+
+	if (usbecm_ctrl_read(ecmp, CDC_NCM_GET_NTB_PARAMETERS, 0, &data,
+	    CDC_NCM_NTB_PARAMS_LEN) != USB_SUCCESS || data == NULL ||
+	    MBLKL(data) < CDC_NCM_NTB_PARAMS_LEN) {
+		freemsg(data);
+		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
+		    "usbecm_ncm_init: GetNtbParameters failed");
+
+		return (USB_FAILURE);
+	}
+	p = data->b_rptr;
+	if ((ncm_get16(p + 2) & CDC_NCM_NTB16_SUPPORTED) == 0) {
+		freemsg(data);
+		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
+		    "usbecm_ncm_init: no 16-bit NTBs");
+
+		return (USB_FAILURE);
+	}
+	in_max = ncm_get32(p + 4);
+	out_max = ncm_get32(p + 16);
+	div = ncm_get16(p + 20);
+	rem = ncm_get16(p + 22);
+	align = ncm_get16(p + 24);
+	dgrams = ncm_get16(p + 26);
+	freemsg(data);
+
+	/* receive: as large as we like, if the function goes along */
+	want = MIN(MIN(in_max, usbecm_ncm_rx_ntb), ecmp->ecm_xfer_sz);
+	want = MIN(want, UINT16_MAX);
+	if (want < 2048) {
+		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
+		    "usbecm_ncm_init: receive NTB size %u unusable", want);
+
+		return (USB_FAILURE);
+	}
+
+	/* transmit: what both ends allow; NDPs at least 4-byte aligned */
+	out_max = MIN(MIN(out_max, usbecm_ncm_tx_ntb), ecmp->ecm_xfer_sz);
+	out_max = MIN(out_max, UINT16_MAX);
+	if (out_max < 2048) {
+		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
+		    "usbecm_ncm_init: transmit NTB size %u unusable", out_max);
+
+		return (USB_FAILURE);
+	}
+
+	mutex_enter(&ecmp->ecm_mutex);
+	ecmp->ecm_ntb_in_max = want;	/* usbecm_ncm_start() asks for it */
+	ecmp->ecm_ntb_in_dev = in_max;
+	ecmp->ecm_ntb_out_max = out_max;
+	ecmp->ecm_ntb_out_div = MAX(div, 1);
+	/*
+	 * wNdpOutPayloadRemainder places the payload, after the Ethernet
+	 * header (NCM 1.0, 3.3.4); a datagram starts that much earlier.
+	 */
+	ecmp->ecm_ntb_out_rem = (rem % ecmp->ecm_ntb_out_div +
+	    ecmp->ecm_ntb_out_div * sizeof (struct ether_header) -
+	    sizeof (struct ether_header)) % ecmp->ecm_ntb_out_div;
+	ecmp->ecm_ntb_out_align = MAX(align, 4);
+	ecmp->ecm_ntb_out_dgrams = MIN(dgrams == 0 ? UINT16_MAX : dgrams,
+	    MAX(usbecm_ncm_tx_dgrams, 1));
+	ecmp->ecm_ntb_ndp_first = (usbecm_ncm_ndp_first != 0);
+	ecmp->ecm_ntb_seq = 0;
+	ecmp->ecm_txq_head = ecmp->ecm_txq_tail = NULL;
+	ecmp->ecm_txq_n = 0;
+	ecmp->ecm_txq_end = usbecm_ncm_data_start(ecmp);
+	ecmp->ecm_tx_busy = ecmp->ecm_tx_blocked = B_FALSE;
+	mutex_exit(&ecmp->ecm_mutex);
+
+	cmn_err(CE_CONT, "!usbecm%d: NCM: receive NTBs %u (function %u), "
+	    "transmit %u, divisor %u remainder %u alignment %u, "
+	    "%u datagrams, capabilities 0x%x\n",
+	    ddi_get_instance(ecmp->ecm_dip), want, in_max, out_max, div, rem,
+	    align, dgrams, ecmp->ecm_ncm_caps);
+
+	return (USB_SUCCESS);
+}
+
+/*
+ * With the data interface in its altsetting 1, as Linux's cdc_ncm does: set
+ * the size of the NTBs the function sends us (SetNtbInputSize, in its 4-byte
+ * form, which every function takes), and make it take and send whole
+ * (VLAN-tagged) frames: its own limit (GetMaxDatagramSize) may be lower.
+ */
+static int
+usbecm_ncm_start(usbecm_state_t *ecmp)
+{
+	mblk_t		*data = NULL;
+	uint16_t	cur, want = ETHERMAX + 4;
+	uint32_t	in = ecmp->ecm_ntb_in_max;
+
+	if (in < ecmp->ecm_ntb_in_dev) {
+		if ((data = allocb(4, BPRI_HI)) == NULL)
+			return (USB_FAILURE);
+		ncm_put32(data->b_wptr, in);
+		data->b_wptr += 4;
+		if (usbecm_ctrl_write(ecmp, CDC_NCM_SET_NTB_INPUT_SIZE, 0,
+		    &data) != USB_SUCCESS) {
+			USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
+			    "usbecm_ncm_start: SetNtbInputSize %u failed", in);
+			in = ecmp->ecm_ntb_in_dev;
+		}
+		freemsg(data);
+		data = NULL;
+	}
+	if (in > ecmp->ecm_xfer_sz || in > UINT16_MAX) {
+		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
+		    "usbecm_ncm_start: receive NTB size %u unusable", in);
+
+		return (USB_FAILURE);
+	}
+	mutex_enter(&ecmp->ecm_mutex);
+	ecmp->ecm_ntb_in_max = in;
+	mutex_exit(&ecmp->ecm_mutex);
+
+	if ((ecmp->ecm_ncm_caps & CDC_NCM_CAP_MAX_DATAGRAM) == 0)
+		return (USB_SUCCESS);
+
+	if (usbecm_ctrl_read(ecmp, CDC_NCM_GET_MAX_DATAGRAM_SIZE, 0, &data,
+	    2) != USB_SUCCESS || data == NULL || MBLKL(data) < 2) {
+		freemsg(data);
+		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
+		    "usbecm_ncm_start: GetMaxDatagramSize failed");
+
+		return (USB_SUCCESS);
+	}
+	cur = ncm_get16(data->b_rptr);
+	freemsg(data);
+	cmn_err(CE_CONT, "!usbecm%d: NCM: maximum datagram size %u\n",
+	    ddi_get_instance(ecmp->ecm_dip), cur);
+	if (cur == want)
+		return (USB_SUCCESS);
+
+	if ((data = allocb(2, BPRI_HI)) == NULL)
+		return (USB_SUCCESS);
+	ncm_put16(data->b_wptr, want);
+	data->b_wptr += 2;
+	if (usbecm_ctrl_write(ecmp, CDC_NCM_SET_MAX_DATAGRAM_SIZE, 0,
+	    &data) != USB_SUCCESS) {
+		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
+		    "usbecm_ncm_start: SetMaxDatagramSize %u failed", want);
+	}
+	freemsg(data);
+
+	return (USB_SUCCESS);
+}
+
+/*
+ * Take the frames out of a received NTB, in a chain for mac_rx(). Each is
+ * copied into its own mblk, with the IP header 4-byte aligned. Counts them
+ * in st; called without ecm_mutex.
+ */
+static mblk_t *
+usbecm_ncm_rx(usbecm_state_t *ecmp, mblk_t *data,
+    struct usbecm_statistics *st)
+{
+	uint8_t		*b = data->b_rptr;
+	size_t		blen = MBLKL(data);
+	mblk_t		*head = NULL, **tailp = &head, *mp;
+	uint32_t	sig;
+	size_t		ndp, ndplen, i, off, len, crc;
+	int		nndp;
+
+	ASSERT(!mutex_owned(&ecmp->ecm_mutex));
+
+	if (blen < CDC_NCM_NTH16_LEN ||
+	    ncm_get32(b) != CDC_NCM_NTH16_SIG ||
+	    ncm_get16(b + 4) != CDC_NCM_NTH16_LEN)
+		goto bad;
+	if (ncm_get16(b + 8) >= CDC_NCM_NTH16_LEN)
+		blen = MIN(blen, ncm_get16(b + 8));
+
+	ndp = ncm_get16(b + 10);
+	for (nndp = 0; ndp != 0; nndp++) {
+		if (nndp == 16 || (ndp & 3) != 0 || ndp + 8 > blen)
+			goto bad;
+		sig = ncm_get32(b + ndp);
+		ndplen = ncm_get16(b + ndp + 4);
+		if ((sig != CDC_NCM_NDP16_SIG_NOCRC &&
+		    sig != CDC_NCM_NDP16_SIG_CRC) ||
+		    ndplen < CDC_NCM_NDP16_MIN || ndp + ndplen > blen)
+			goto bad;
+		crc = (sig == CDC_NCM_NDP16_SIG_CRC) ? 4 : 0;
+
+		for (i = ndp + 8; i + 4 <= ndp + ndplen; i += 4) {
+			off = ncm_get16(b + i);
+			len = ncm_get16(b + i + 2);
+			if (off == 0 || len == 0)
+				break;
+			len = (len > crc) ? len - crc : 0;
+			if (off + len > blen ||
+			    len < sizeof (struct ether_header) ||
+			    len > ETHERMAX + 4) {
+				st->es_ierrors++;
+				continue;
+			}
+			if ((mp = allocb(len + 2, BPRI_MED)) == NULL) {
+				st->es_ierrors++;
+				continue;
+			}
+			mp->b_rptr += 2;
+			bcopy(b + off, mp->b_rptr, len);
+			mp->b_wptr = mp->b_rptr + len;
+
+			st->es_ipackets++;
+			st->es_ibytes += len;
+			if (mp->b_rptr[0] & 0x01) {
+				if (bcmp(mp->b_rptr, usbecm_broadcast,
+				    ETHERADDRL) != 0) {
+					st->es_multircv++;
+				} else {
+					st->es_brdcstrcv++;
+				}
+			}
+			*tailp = mp;
+			tailp = &mp->b_next;
+		}
+		ndp = ncm_get16(b + ndp + 6);
+	}
+
+	return (head);
+bad:
+	DTRACE_PROBE2(usbecm_ncm__bad__ntb, usbecm_state_t *, ecmp,
+	    mblk_t *, data);
+	st->es_ierrors++;
+
+	return (head);
+}
+
+/*
+ * Build an NTB of the frames in q (n of them, the last ending at end) and
+ * send it. Frees the frames, and the NTB if it isn't sent.
+ */
+static int
+usbecm_ncm_send_ntb(usbecm_state_t *ecmp, mblk_t *q, int n, size_t end,
+    uint16_t seq, size_t *bytesp, int *mcastp, int *bcastp)
+{
+	usb_bulk_req_t	*br;
+	mblk_t		*ntb, *mp, *m, *next;
+	uint8_t		*b, *e;
+	size_t		ndp, total, cur, off, len;
+	int		i, rval, mps;
+
+	ndp = usbecm_ncm_ndp_off(ecmp, end);
+	total = usbecm_ncm_ntb_len(ecmp, end, n);
+
+	if ((ntb = allocb(total, BPRI_HI)) == NULL) {
+		freemsgchain(q);
+
+		return (USB_FAILURE);
+	}
+	b = ntb->b_rptr;
+	bzero(b, total);
+	ncm_put32(b, CDC_NCM_NTH16_SIG);
+	ncm_put16(b + 4, CDC_NCM_NTH16_LEN);
+	ncm_put16(b + 6, seq);
+	ncm_put16(b + 8, total);
+	ncm_put16(b + 10, ndp);
+	e = b + ndp;
+	ncm_put32(e, CDC_NCM_NDP16_SIG_NOCRC);
+	ncm_put16(e + 4, ecmp->ecm_ntb_ndp_first ?
+	    usbecm_ncm_ndp_len(ecmp->ecm_ntb_out_dgrams) : total - ndp);
+	/* wNextNdpIndex 0, and the table ends with a zero entry */
+
+	cur = usbecm_ncm_data_start(ecmp);
+	*bytesp = 0;
+	*mcastp = *bcastp = 0;
+	for (mp = q, i = 0; mp != NULL; mp = next, i++) {
+		next = mp->b_next;
+		mp->b_next = NULL;
+		off = usbecm_ncm_dgram_off(ecmp, cur);
+		for (len = 0, m = mp; m != NULL; m = m->b_cont) {
+			bcopy(m->b_rptr, b + off + len, MBLKL(m));
+			len += MBLKL(m);
+		}
+		if (b[off] & 0x01) {
+			if (bcmp(b + off, usbecm_broadcast, ETHERADDRL) != 0)
+				(*mcastp)++;
+			else
+				(*bcastp)++;
+		}
+		ncm_put16(e + 8 + 4 * i, off);
+		ncm_put16(e + 10 + 4 * i, len);
+		cur = off + len;
+		*bytesp += len;
+		freemsg(mp);
+	}
+	ASSERT(i == n && cur == end);
+	ntb->b_wptr = b + total;
+
+	if ((br = usb_alloc_bulk_req(ecmp->ecm_dip, 0, USB_FLAGS_SLEEP)) ==
+	    NULL) {
+		freemsg(ntb);
+
+		return (USB_FAILURE);
+	}
+	br->bulk_data = ntb;
+	br->bulk_len = total;
+	br->bulk_timeout = USBECM_BULKOUT_TIMEOUT;
+	br->bulk_cb = usbecm_bulkout_cb;
+	br->bulk_exc_cb = usbecm_bulkout_cb;
+	br->bulk_client_private = (usb_opaque_t)ecmp;
+	br->bulk_attributes = USB_ATTRS_AUTOCLEARING;
+
+	if ((rval = usb_pipe_bulk_xfer(ecmp->ecm_bulkout_ph, br, 0)) !=
+	    USB_SUCCESS) {
+		usb_free_bulk_req(br);
+
+		return (rval);
+	}
+
+	/*
+	 * An NTB shorter than the largest the function takes ends with a
+	 * short packet (NCM 1.0, 3.2.2): one of zero length if it fills its
+	 * last packet.
+	 */
+	mps = ecmp->ecm_bulk_out_ep->ep_descr.wMaxPacketSize;
+	if (mps > 0 && (total % mps) == 0 && total < ecmp->ecm_ntb_out_max)
+		(void) usbecm_send_zero_data(ecmp);
+
+	return (USB_SUCCESS);
+}
+
+/*
+ * Send the frames waiting for an NTB, while fewer than usbecm_ncm_tx_inflight
+ * NTBs are out. One thread at a time (ecm_tx_busy), so that NTBs go out in
+ * order; one that finds another sending leaves its frames to it.
+ */
+static void
+usbecm_ncm_tx_kick(usbecm_state_t *ecmp)
+{
+	mblk_t		*q;
+	int		n, rval, mcast, bcast;
+	size_t		end, bytes;
+	uint16_t	seq;
+
+	ASSERT(mutex_owned(&ecmp->ecm_mutex));
+
+	if (ecmp->ecm_tx_busy)
+		return;
+	ecmp->ecm_tx_busy = B_TRUE;
+
+	while (ecmp->ecm_txq_head != NULL &&
+	    ecmp->ecm_tx_cnt < MAX(usbecm_ncm_tx_inflight, 1) &&
+	    ecmp->ecm_dev_state == USB_DEV_ONLINE &&
+	    ecmp->ecm_bulkout_ph != NULL) {
+		q = ecmp->ecm_txq_head;
+		n = ecmp->ecm_txq_n;
+		end = ecmp->ecm_txq_end;
+		ecmp->ecm_txq_head = ecmp->ecm_txq_tail = NULL;
+		ecmp->ecm_txq_n = 0;
+		ecmp->ecm_txq_end = usbecm_ncm_data_start(ecmp);
+		seq = ecmp->ecm_ntb_seq++;
+		ecmp->ecm_tx_cnt++;
+		mutex_exit(&ecmp->ecm_mutex);
+
+		rval = usbecm_ncm_send_ntb(ecmp, q, n, end, seq, &bytes,
+		    &mcast, &bcast);
+
+		mutex_enter(&ecmp->ecm_mutex);
+		if (rval != USB_SUCCESS) {
+			ecmp->ecm_tx_cnt--;
+			ecmp->ecm_stat.es_oerrors += n;
+		} else {
+			ecmp->ecm_stat.es_opackets += n;
+			ecmp->ecm_stat.es_obytes += bytes;
+			ecmp->ecm_stat.es_multixmt += mcast;
+			ecmp->ecm_stat.es_brdcstxmt += bcast;
+		}
+	}
+
+	ecmp->ecm_tx_busy = B_FALSE;
+}
+
+/*
+ * Transmit for NCM: add the frames to the next NTB, and send NTBs as they
+ * fill and while there is room. Frames that don't fit go back to mac, which
+ * is told (mac_tx_update) when an NTB completes.
+ */
+static mblk_t *
+usbecm_ncm_tx(usbecm_state_t *ecmp, mblk_t *mp)
+{
+	mblk_t	*next;
+	size_t	len, end;
+
+	mutex_enter(&ecmp->ecm_mutex);
+	while (mp != NULL) {
+		len = msgsize(mp);
+		if (len < sizeof (struct ether_header) || len > ETHERMAX + 4) {
+			next = mp->b_next;
+			mp->b_next = NULL;
+			freemsg(mp);
+			ecmp->ecm_stat.es_macxmt_err++;
+			mp = next;
+			continue;
+		}
+
+		end = usbecm_ncm_dgram_off(ecmp, ecmp->ecm_txq_end) + len;
+		if (ecmp->ecm_txq_n > 0 &&
+		    (ecmp->ecm_txq_n >= ecmp->ecm_ntb_out_dgrams ||
+		    usbecm_ncm_ntb_len(ecmp, end, ecmp->ecm_txq_n + 1) >
+		    ecmp->ecm_ntb_out_max)) {
+			/* the next NTB is full: send it, or stop */
+			usbecm_ncm_tx_kick(ecmp);
+			if (ecmp->ecm_txq_n > 0) {
+				ecmp->ecm_tx_blocked = B_TRUE;
+				break;
+			}
+			continue;
+		}
+
+		next = mp->b_next;
+		mp->b_next = NULL;
+		if (ecmp->ecm_txq_tail == NULL)
+			ecmp->ecm_txq_head = mp;
+		else
+			ecmp->ecm_txq_tail->b_next = mp;
+		ecmp->ecm_txq_tail = mp;
+		ecmp->ecm_txq_n++;
+		ecmp->ecm_txq_end = end;
+		mp = next;
+	}
+	usbecm_ncm_tx_kick(ecmp);
+	mutex_exit(&ecmp->ecm_mutex);
+
+	return (mp);
 }
 
 /*
@@ -2591,6 +3218,11 @@ usbecm_get_descriptors(usbecm_state_t *ecmp)
 				    USB_CDC_ECM_LEN);
 			}
 			break;
+		case CDC_NCM_DESCR_TYPE_NCM:
+			if (cvs->cvs_buf_len >= 6) {
+				ecmp->ecm_ncm_caps = cvs->cvs_buf[5];
+			}
+			break;
 		case USB_CDC_DESCR_TYPE_UNION:
 			/* parse Union functional descriptor. */
 			if (cvs->cvs_buf_len >= 5) {
@@ -2817,8 +3449,11 @@ usbecm_is_compatible(usbecm_state_t *ecmp)
 			for (j = 0; j < alt_num; j++) {
 			alt = &intf->if_alt[j];
 			if ((alt->altif_descr.bInterfaceClass == 0x02) &&
-			    (alt->altif_descr.bInterfaceSubClass == 0x06)) {
+			    (alt->altif_descr.bInterfaceSubClass == 0x06 ||
+			    alt->altif_descr.bInterfaceSubClass == 0x0d)) {
 				ecmp->ecm_cfg_index = cfg_index;
+				ecmp->ecm_ncm =
+				    (alt->altif_descr.bInterfaceSubClass == 0x0d);
 
 				USB_DPRINTF_L3(PRINT_MASK_ATTA, ecmp->ecm_lh,
 				    "usbecm_is_compatible: cfg_index=%d",
@@ -2870,6 +3505,16 @@ usbecm_usb_init(usbecm_state_t *ecmp)
 		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
 		    "usbecm_usb_init: A CDC ECM device is attached");
 		ecmp->ecm_compatibility = B_TRUE;
+	} else if ((strcmp(ddi_binding_name(ecmp->ecm_dip),
+	    "usbif,class2.d") == 0) ||
+	    (strcmp(ddi_binding_name(ecmp->ecm_dip),
+	    "usbia,class2.d") == 0) ||
+	    (strcmp(ddi_binding_name(ecmp->ecm_dip),
+	    "usb,class2.d.0") == 0)) {
+		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
+		    "usbecm_usb_init: A CDC NCM device is attached");
+		ecmp->ecm_compatibility = B_TRUE;
+		ecmp->ecm_ncm = B_TRUE;
 	} else if (usb_owns_device(ecmp->ecm_dip) &&
 	    usbecm_is_compatible(ecmp)) {
 		/*
@@ -3002,13 +3647,30 @@ usbecm_open_pipes(usbecm_state_t *ecmp)
 	    "usbsecm_open_pipes: set data if(%d) alt(%d) ",
 	    ecmp->ecm_data_if_no, altif);
 
-	if ((rval = usb_set_alt_if(ecmp->ecm_dip, ecmp->ecm_data_if_no,
-	    altif, USB_FLAGS_SLEEP, NULL, NULL)) != USB_SUCCESS) {
+	/* NCM's NTB parameters are read and set with the data interface idle */
+	if (ecmp->ecm_ncm && usbecm_ncm_init(ecmp) != USB_SUCCESS) {
+		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
+		    "usbecm_open_pipes: NCM parameters failed");
+
+		return (USB_FAILURE);
+	}
+
+	/* some NCM firmware misses the altsetting change without a pause */
+	if (ecmp->ecm_ncm)
+		delay(drv_usectohz(20000));
+
+	if ((rval = usbecm_set_data_alt(ecmp, altif)) != USB_SUCCESS) {
 		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
 		    "usbecm_open_pipes: set alternate failed (%d)",
 		    rval);
 
 		return (rval);
+	}
+
+	if (ecmp->ecm_ncm && usbecm_ncm_start(ecmp) != USB_SUCCESS) {
+		(void) usbecm_set_data_alt(ecmp, 0);
+
+		return (USB_FAILURE);
 	}
 
 	/*
@@ -3125,8 +3787,7 @@ usbecm_close_pipes(usbecm_state_t *ecmp)
 
 	/* reset the data interface's altsetting to 0 */
 	if ((ecmp->ecm_dev_state == USB_DEV_ONLINE) &&
-	    (usb_set_alt_if(ecmp->ecm_dip, ecmp->ecm_data_if_no,
-	    0, USB_FLAGS_SLEEP, NULL, NULL) != USB_SUCCESS)) {
+	    (usbecm_set_data_alt(ecmp, 0) != USB_SUCCESS)) {
 		USB_DPRINTF_L2(PRINT_MASK_ATTA, ecmp->ecm_lh,
 		    "usbecm_close_pipes: reset alternate failed ");
 	}
@@ -3154,6 +3815,10 @@ usbecm_close_pipes(usbecm_state_t *ecmp)
 	ecmp->ecm_bulkin_ph = NULL;
 	ecmp->ecm_bulkout_state = USBECM_PIPE_CLOSED;
 	ecmp->ecm_bulkout_ph = NULL;
+	freemsgchain(ecmp->ecm_txq_head);
+	ecmp->ecm_txq_head = ecmp->ecm_txq_tail = NULL;
+	ecmp->ecm_txq_n = 0;
+	ecmp->ecm_tx_blocked = B_FALSE;	/* usbecm_ncm_init() resets the rest */
 	if (ecmp->ecm_intr_ph != NULL) {
 		ecmp->ecm_intr_state = USBECM_PIPE_CLOSED;
 		ecmp->ecm_intr_ph = NULL;
