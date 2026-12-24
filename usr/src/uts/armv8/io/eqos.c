@@ -55,6 +55,8 @@
 #include <sys/random.h>
 #include <sys/mac_provider.h>
 #include <sys/mac_ether.h>
+#include <sys/pattr.h>
+#include <sys/dlpi.h>
 #include <sys/mii.h>
 #include <sys/miiregs.h>
 
@@ -164,6 +166,7 @@ typedef struct eqos_desc {
 #define	EQOS_TDES3_FD		(1U << 29)	/* first */
 #define	EQOS_TDES3_LD		(1U << 28)	/* last */
 #define	EQOS_TDES3_ES		(1U << 15)	/* error summary (write-back) */
+#define	EQOS_TDES3_CIC_FULL	(3U << 16)	/* IP header and payload sums */
 #define	EQOS_TDES3_FL_MASK	0x7fffU		/* frame length */
 
 #define	EQOS_RDES3_OWN		(1U << 31)
@@ -172,12 +175,23 @@ typedef struct eqos_desc {
 #define	EQOS_RDES3_FD		(1U << 29)	/* write-back format */
 #define	EQOS_RDES3_LD		(1U << 28)
 #define	EQOS_RDES3_ES		(1U << 15)
+#define	EQOS_RDES3_RS1V		(1U << 26)	/* RDES1 is valid */
 #define	EQOS_RDES3_PL_MASK	0x7fffU		/* packet length, with FCS */
+#define	EQOS_RDES1_IPCE		(1U << 7)	/* payload checksum error */
+#define	EQOS_RDES1_IPCB		(1U << 6)	/* checksums bypassed */
+#define	EQOS_RDES1_IPV4		(1U << 4)
+#define	EQOS_RDES1_IPHE		(1U << 3)	/* IP header error */
+#define	EQOS_RDES1_PT_MASK	7U		/* payload type */
+#define	EQOS_RDES1_PT_UDP	1
+#define	EQOS_RDES1_PT_TCP	2
 
 #define	EQOS_NTXDESC		256
 #define	EQOS_NRXDESC		256
 #define	EQOS_BUFSZ		2048	/* one per descriptor */
+#define	EQOS_NRXBUF		(2 * EQOS_NRXDESC)	/* half to loan */
+#define	EQOS_RX_RBSZ		(EQOS_BUFSZ - 8)	/* room for the offset */
 #define	EQOS_TX_RECLAIM		32	/* reclaim when fewer are free */
+#define	EQOS_TX_IOC_EVERY	16	/* a transmit interrupt per so many */
 #define	EQOS_MAX_FRAME		(ETHERMAX + VLAN_TAGSZ)
 
 typedef struct eqos_dma {
@@ -204,7 +218,18 @@ typedef struct eqos_stats {
 	uint64_t	es_noxmtbuf;
 	uint64_t	es_rbu;
 	uint64_t	es_fbe;
+	uint64_t	es_rx_loaned;		/* frames passed up in place */
+	uint64_t	es_rx_copied;
 } eqos_stats_t;
+
+struct eqos;
+
+/* A receive buffer, and its free routine for when it is loaned up */
+typedef struct eqos_rxbuf {
+	struct eqos	*rb_ep;
+	uint_t		rb_idx;
+	frtn_t		rb_frtn;
+} eqos_rxbuf_t;
 
 typedef struct eqos {
 	dev_info_t		*e_dip;
@@ -243,6 +268,13 @@ typedef struct eqos {
 	uint_t			e_tx_free;
 	boolean_t		e_tx_blocked;
 	uint_t			e_rx_head;	/* next to look at */
+	uint_t			e_rx_off;	/* where in a buffer a frame starts */
+	uint16_t		e_rxd_buf[EQOS_NRXDESC];	/* each one's buffer */
+	eqos_rxbuf_t		e_rxbuf[EQOS_NRXBUF];
+	kmutex_t		e_rxfreelock;
+	uint16_t		e_rx_free[EQOS_NRXBUF];	/* buffers not in use */
+	uint_t			e_rx_nfree;
+	volatile uint_t		e_rx_nloaned;
 
 	eqos_stats_t		e_stats;
 } eqos_t;
@@ -261,6 +293,9 @@ static const uint8_t eqos_brdcst[ETHERADDRL] = {
 uint_t eqos_mdio_cr = 5;
 /* DMA programmable burst length, in beats, times 8 (PBLX8) */
 uint_t eqos_pbl = 8;
+/* Receive: see eqos_rx_frame() */
+uint_t eqos_rx_loan_min = 256;
+uint_t eqos_rx_off = 2;
 
 static ddi_device_acc_attr_t eqos_regs_attr = {
 	.devacc_attr_version = DDI_DEVICE_ATTR_V1,
@@ -500,7 +535,7 @@ eqos_alloc_rings(eqos_t *ep)
 	    eqos_dma_alloc(ep, &ep->e_txbufs, EQOS_NTXDESC * EQOS_BUFSZ,
 	    DDI_DMA_STREAMING, DDI_DMA_WRITE | DDI_DMA_STREAMING) !=
 	    DDI_SUCCESS ||
-	    eqos_dma_alloc(ep, &ep->e_rxbufs, EQOS_NRXDESC * EQOS_BUFSZ,
+	    eqos_dma_alloc(ep, &ep->e_rxbufs, EQOS_NRXBUF * EQOS_BUFSZ,
 	    DDI_DMA_STREAMING, DDI_DMA_READ | DDI_DMA_STREAMING) !=
 	    DDI_SUCCESS) {
 		eqos_free_rings(ep);
@@ -529,10 +564,12 @@ static void
 eqos_rx_arm(eqos_t *ep, uint_t i)
 {
 	eqos_desc_t *d = &ep->e_rxd[i];
+	uint_t b = ep->e_rxd_buf[i];
 
-	(void) ddi_dma_sync(ep->e_rxbufs.ed_dmah, i * EQOS_BUFSZ, EQOS_BUFSZ,
+	(void) ddi_dma_sync(ep->e_rxbufs.ed_dmah, b * EQOS_BUFSZ, EQOS_BUFSZ,
 	    DDI_DMA_SYNC_FORDEV);
-	d->d_des0 = (uint32_t)(ep->e_rxbufs.ed_pa + i * EQOS_BUFSZ);
+	d->d_des0 = (uint32_t)(ep->e_rxbufs.ed_pa + b * EQOS_BUFSZ +
+	    ep->e_rx_off);
 	d->d_des1 = 0;
 	d->d_des2 = 0;
 	membar_producer();
@@ -604,6 +641,7 @@ eqos_hw_start(eqos_t *ep)
 	ep->e_tx_head = ep->e_tx_tail = 0;
 	ep->e_tx_free = EQOS_NTXDESC;
 	ep->e_tx_blocked = B_FALSE;
+	ep->e_rx_off = eqos_rx_off & 7;
 	for (uint_t i = 0; i < EQOS_NRXDESC; i++)
 		eqos_rx_arm(ep, i);
 	ep->e_rx_head = 0;
@@ -633,7 +671,7 @@ eqos_hw_start(eqos_t *ep)
 	v = eqos_get32(ep, EQOS_DMA_CH0_RX_CONTROL);
 	v &= ~(EQOS_DMA_CH0_PBL_MASK | EQOS_DMA_CH0_RX_CONTROL_RBSZ_MASK);
 	v |= (eqos_pbl << EQOS_DMA_CH0_PBL_SHIFT) |
-	    (EQOS_BUFSZ << EQOS_DMA_CH0_RX_CONTROL_RBSZ_SHIFT);
+	    (EQOS_RX_RBSZ << EQOS_DMA_CH0_RX_CONTROL_RBSZ_SHIFT);
 	eqos_put32(ep, EQOS_DMA_CH0_RX_CONTROL, v);
 
 	/* No counter interrupts; counters frozen (we count ourselves) */
@@ -664,8 +702,7 @@ eqos_hw_start(eqos_t *ep)
 	eqos_put32(ep, EQOS_DMA_CH0_RX_CONTROL,
 	    eqos_get32(ep, EQOS_DMA_CH0_RX_CONTROL) | EQOS_DMA_CH0_RX_CONTROL_SR);
 	v = eqos_get32(ep, EQOS_MAC_CONFIG);
-	v &= ~EQOS_MAC_CONFIG_IPC;
-	v |= EQOS_MAC_CONFIG_TE | EQOS_MAC_CONFIG_RE;
+	v |= EQOS_MAC_CONFIG_IPC | EQOS_MAC_CONFIG_TE | EQOS_MAC_CONFIG_RE;
 	eqos_put32(ep, EQOS_MAC_CONFIG, v);
 	return (0);
 }
@@ -731,6 +768,7 @@ eqos_send(eqos_t *ep, mblk_t *mp)
 {
 	size_t len = msgsize(mp);
 	uint_t i;
+	uint32_t cksum, des2, des3;
 	eqos_desc_t *d;
 	caddr_t buf;
 
@@ -756,6 +794,7 @@ eqos_send(eqos_t *ep, mblk_t *mp)
 		else
 			ep->e_stats.es_multixmt++;
 	}
+	mac_hcksum_get(mp, NULL, NULL, NULL, NULL, &cksum);
 	mcopymsg(mp, buf);
 	(void) ddi_dma_sync(ep->e_txbufs.ed_dmah, i * EQOS_BUFSZ, len,
 	    DDI_DMA_SYNC_FORDEV);
@@ -763,10 +802,22 @@ eqos_send(eqos_t *ep, mblk_t *mp)
 	d = &ep->e_txd[i];
 	d->d_des0 = (uint32_t)(ep->e_txbufs.ed_pa + i * EQOS_BUFSZ);
 	d->d_des1 = 0;
-	d->d_des2 = EQOS_TDES2_IOC | (len & EQOS_TDES2_B1L_MASK);
-	membar_producer();
-	d->d_des3 = EQOS_TDES3_OWN | EQOS_TDES3_FD | EQOS_TDES3_LD |
+	/*
+	 * An interrupt every EQOS_TX_IOC_EVERY frames, and on any frame while
+	 * the ring is nearly full: frames are copied, so a descriptor left
+	 * unreclaimed holds nothing, and m_tx reclaims as it goes.
+	 */
+	des2 = len & EQOS_TDES2_B1L_MASK;
+	if ((i % EQOS_TX_IOC_EVERY) == EQOS_TX_IOC_EVERY - 1 ||
+	    ep->e_tx_free <= EQOS_TX_RECLAIM)
+		des2 |= EQOS_TDES2_IOC;
+	des3 = EQOS_TDES3_OWN | EQOS_TDES3_FD | EQOS_TDES3_LD |
 	    (len & EQOS_TDES3_FL_MASK);
+	if (cksum & (HCK_FULLCKSUM | HCK_IPV4_HDRCKSUM))
+		des3 |= EQOS_TDES3_CIC_FULL;
+	d->d_des2 = des2;
+	membar_producer();
+	d->d_des3 = des3;
 	eqos_desc_sync(&ep->e_txring, i, DDI_DMA_SYNC_FORDEV);
 
 	ep->e_tx_head = (i + 1) % EQOS_NTXDESC;
@@ -794,6 +845,7 @@ eqos_m_tx(void *arg, mblk_t *mp)
 		}
 		return (NULL);
 	}
+	eqos_tx_reclaim(ep);
 	while (mp != NULL) {
 		mblk_t *next = mp->b_next;
 
@@ -818,6 +870,88 @@ eqos_m_tx(void *arg, mblk_t *mp)
 /*
  * Receive
  */
+
+/*
+ * Receive buffers: twice as many as descriptors.  A frame of at least
+ * eqos_rx_loan_min bytes goes up in its own buffer (desballoc) when a spare
+ * buffer can take its descriptor's place; the buffer comes back through
+ * eqos_rx_recycle() once the stack frees it.  Smaller frames, and any frame
+ * when no buffer is spare, are copied.  eqos_rx_off is where in a buffer the
+ * device writes a frame: 2 puts the IP header after an Ethernet header, with
+ * or without a VLAN tag, on a 4-byte boundary, as IP wants it (else it copies).
+ */
+
+static void
+eqos_rx_recycle(caddr_t arg)
+{
+	eqos_rxbuf_t *rb = (eqos_rxbuf_t *)arg;
+	eqos_t *ep = rb->rb_ep;
+
+	mutex_enter(&ep->e_rxfreelock);
+	ep->e_rx_free[ep->e_rx_nfree++] = rb->rb_idx;
+	mutex_exit(&ep->e_rxfreelock);
+	atomic_dec_uint(&ep->e_rx_nloaned);
+}
+
+static mblk_t *
+eqos_rx_frame(eqos_t *ep, uint_t i, size_t len)
+{
+	uint_t b = ep->e_rxd_buf[i];
+	caddr_t buf = ep->e_rxbufs.ed_va + b * EQOS_BUFSZ + ep->e_rx_off;
+	mblk_t *mp;
+
+	(void) ddi_dma_sync(ep->e_rxbufs.ed_dmah, b * EQOS_BUFSZ,
+	    ep->e_rx_off + len, DDI_DMA_SYNC_FORKERNEL);
+
+	if (len >= eqos_rx_loan_min) {
+		uint_t nb = EQOS_NRXBUF;
+
+		mutex_enter(&ep->e_rxfreelock);
+		if (ep->e_rx_nfree > 0)
+			nb = ep->e_rx_free[--ep->e_rx_nfree];
+		mutex_exit(&ep->e_rxfreelock);
+		if (nb != EQOS_NRXBUF) {
+			mp = desballoc((uchar_t *)buf, len, 0,
+			    &ep->e_rxbuf[b].rb_frtn);
+			if (mp != NULL) {
+				atomic_inc_uint(&ep->e_rx_nloaned);
+				ep->e_rxd_buf[i] = nb;
+				mp->b_wptr = mp->b_rptr + len;
+				ep->e_stats.es_rx_loaned++;
+				return (mp);
+			}
+			mutex_enter(&ep->e_rxfreelock);
+			ep->e_rx_free[ep->e_rx_nfree++] = nb;
+			mutex_exit(&ep->e_rxfreelock);
+		}
+	}
+
+	/* Copied, so that the IP header lands on a 4-byte boundary */
+	if ((mp = allocb(len + 2, 0)) == NULL)
+		return (NULL);
+	mp->b_rptr += 2;
+	bcopy(buf, mp->b_rptr, len);
+	mp->b_wptr = mp->b_rptr + len;
+	ep->e_stats.es_rx_copied++;
+	return (mp);
+}
+
+/* What the MAC checked: RDES1 of the write-back descriptor */
+static void
+eqos_rx_cksum(mblk_t *mp, uint32_t des1)
+{
+	uint32_t flags = 0, pt = des1 & EQOS_RDES1_PT_MASK;
+
+	if (des1 & EQOS_RDES1_IPCB)
+		return;
+	if ((des1 & EQOS_RDES1_IPV4) && !(des1 & EQOS_RDES1_IPHE))
+		flags |= HCK_IPV4_HDRCKSUM_OK;
+	if ((pt == EQOS_RDES1_PT_UDP || pt == EQOS_RDES1_PT_TCP) &&
+	    !(des1 & (EQOS_RDES1_IPCE | EQOS_RDES1_IPHE)))
+		flags |= HCK_FULLCKSUM_OK;
+	if (flags != 0)
+		mac_hcksum_set(mp, 0, 0, 0, 0, flags);
+}
 
 static mblk_t *
 eqos_rx(eqos_t *ep)
@@ -844,16 +978,9 @@ eqos_rx(eqos_t *ep)
 			ep->e_stats.es_ierrors++;
 		} else if ((len -= ETHERFCSL) > EQOS_MAX_FRAME) {
 			ep->e_stats.es_toolong++;
-		} else if ((mp = allocb(len + 2, 0)) == NULL) {
+		} else if ((mp = eqos_rx_frame(ep, i, len)) == NULL) {
 			ep->e_stats.es_norcvbuf++;
 		} else {
-			caddr_t buf = ep->e_rxbufs.ed_va + i * EQOS_BUFSZ;
-
-			(void) ddi_dma_sync(ep->e_rxbufs.ed_dmah,
-			    i * EQOS_BUFSZ, len, DDI_DMA_SYNC_FORKERNEL);
-			mp->b_rptr += 2;	/* align the IP header */
-			bcopy(buf, mp->b_rptr, len);
-			mp->b_wptr = mp->b_rptr + len;
 			if (mp->b_rptr[0] & 1) {
 				if (bcmp(mp->b_rptr,
 				    eqos_brdcst,
@@ -862,6 +989,8 @@ eqos_rx(eqos_t *ep)
 				else
 					ep->e_stats.es_multircv++;
 			}
+			if (des3 & EQOS_RDES3_RS1V)
+				eqos_rx_cksum(mp, d->d_des1);
 			ep->e_stats.es_ipackets++;
 			ep->e_stats.es_rbytes += len;
 			*tailp = mp;
@@ -1069,6 +1198,24 @@ eqos_m_ioctl(void *arg, queue_t *wq, mblk_t *mp)
 		miocnak(wq, mp, 0, EINVAL);
 }
 
+/* uint_t eqos_hcksum: offload checksums (0: none) */
+uint_t eqos_hcksum = 1;
+
+static boolean_t
+eqos_m_getcapab(void *arg __unused, mac_capab_t cap, void *data)
+{
+	switch (cap) {
+	case MAC_CAPAB_HCKSUM:
+		if (eqos_hcksum == 0)
+			return (B_FALSE);
+		*(uint32_t *)data = HCKSUM_INET_FULL_V4 | HCKSUM_INET_FULL_V6 |
+		    HCKSUM_IPHDRCKSUM;
+		return (B_TRUE);
+	default:
+		return (B_FALSE);
+	}
+}
+
 static int
 eqos_m_setprop(void *arg, const char *name, mac_prop_id_t num, uint_t sz,
     const void *val)
@@ -1097,7 +1244,8 @@ eqos_m_propinfo(void *arg, const char *name, mac_prop_id_t num,
 }
 
 static mac_callbacks_t eqos_m_callbacks = {
-	.mc_callbacks = MC_IOCTL | MC_SETPROP | MC_GETPROP | MC_PROPINFO,
+	.mc_callbacks = MC_IOCTL | MC_GETCAPAB | MC_SETPROP | MC_GETPROP |
+	    MC_PROPINFO,
 	.mc_getstat = eqos_m_getstat,
 	.mc_start = eqos_m_start,
 	.mc_stop = eqos_m_stop,
@@ -1106,6 +1254,7 @@ static mac_callbacks_t eqos_m_callbacks = {
 	.mc_unicst = eqos_m_unicst,
 	.mc_tx = eqos_m_tx,
 	.mc_ioctl = eqos_m_ioctl,
+	.mc_getcapab = eqos_m_getcapab,
 	.mc_setprop = eqos_m_setprop,
 	.mc_getprop = eqos_m_getprop,
 	.mc_propinfo = eqos_m_propinfo,
@@ -1182,6 +1331,7 @@ eqos_teardown(eqos_t *ep)
 		mutex_destroy(&ep->e_genlock);
 		mutex_destroy(&ep->e_txlock);
 		mutex_destroy(&ep->e_rxlock);
+		mutex_destroy(&ep->e_rxfreelock);
 	}
 	eqos_free_rings(ep);
 	mutex_destroy(&ep->e_mdiolock);
@@ -1248,6 +1398,16 @@ eqos_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		dev_err(dip, CE_WARN, "cannot allocate DMA memory");
 		goto fail;
 	}
+	for (uint_t b = 0; b < EQOS_NRXBUF; b++) {
+		ep->e_rxbuf[b].rb_ep = ep;
+		ep->e_rxbuf[b].rb_idx = b;
+		ep->e_rxbuf[b].rb_frtn.free_func = eqos_rx_recycle;
+		ep->e_rxbuf[b].rb_frtn.free_arg = (caddr_t)&ep->e_rxbuf[b];
+		if (b < EQOS_NRXDESC)
+			ep->e_rxd_buf[b] = b;
+		else
+			ep->e_rx_free[ep->e_rx_nfree++] = b;
+	}
 
 	/* The first interrupt is the MAC's (macirq) */
 	if (ddi_intr_get_nintrs(dip, DDI_INTR_TYPE_FIXED, &nintr) !=
@@ -1268,6 +1428,8 @@ eqos_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	mutex_init(&ep->e_txlock, NULL, MUTEX_DRIVER,
 	    DDI_INTR_PRI(ep->e_intr_pri));
 	mutex_init(&ep->e_rxlock, NULL, MUTEX_DRIVER,
+	    DDI_INTR_PRI(ep->e_intr_pri));
+	mutex_init(&ep->e_rxfreelock, NULL, MUTEX_DRIVER,
 	    DDI_INTR_PRI(ep->e_intr_pri));
 	if (ddi_intr_add_handler(ep->e_intrh, eqos_intr, ep, NULL) !=
 	    DDI_SUCCESS) {
@@ -1324,6 +1486,9 @@ eqos_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 	eqos_t *ep = ddi_get_soft_state(eqos_state, inst);
 
 	if (cmd != DDI_DETACH || ep == NULL)
+		return (DDI_FAILURE);
+	/* Not while the stack holds a buffer of ours */
+	if (ep->e_rx_nloaned != 0)
 		return (DDI_FAILURE);
 	if (mac_unregister(ep->e_mh) != 0)
 		return (DDI_FAILURE);
