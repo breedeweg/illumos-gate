@@ -642,6 +642,11 @@ typedef struct xhci {
 	xhci_attach_seq_t	xhci_seq;
 	int			xhci_fm_caps;
 	boolean_t		xhci_pci;	/* else MMIO (platform) */
+	/*
+	 * Warm resets done on a USB 3 port whose link failed, since it was
+	 * last back in RxDetect; indexed by port number.
+	 */
+	uint8_t			xhci_warm_resets[UINT8_MAX + 1];
 	ddi_acc_handle_t	xhci_cfg_handle;
 	uint16_t		xhci_vendor_id;
 	uint16_t		xhci_device_id;
@@ -901,6 +906,7 @@ extern int xhci_root_hub_fini(xhci_t *);
 extern int xhci_root_hub_ctrl_req(xhci_t *, usba_pipe_handle_data_t *,
     usb_ctrl_req_t *);
 extern void xhci_root_hub_psc_callback(xhci_t *);
+extern void xhci_root_hub_warm_reset_inactive(xhci_t *, uint_t);
 extern int xhci_root_hub_intr_root_enable(xhci_t *, usba_pipe_handle_data_t *,
     usb_intr_req_t *);
 extern void xhci_root_hub_intr_root_disable(xhci_t *);

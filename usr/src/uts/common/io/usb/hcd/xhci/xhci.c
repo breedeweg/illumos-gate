@@ -2224,6 +2224,12 @@ xhci_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	}
 	xhcip->xhci_seq |= XHCI_ATTACH_ROOT_HUB;
 
+	/*
+	 * A device the firmware used may have been left with a failed USB 3
+	 * link by the reset above.
+	 */
+	xhci_root_hub_warm_reset_inactive(xhcip, 0);
+
 	return (DDI_SUCCESS);
 
 err:

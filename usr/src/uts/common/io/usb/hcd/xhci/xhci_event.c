@@ -12,6 +12,7 @@
 /*
  * Copyright 2016 Joyent, Inc.
  * Copyright (c) 2019 by Western Digital Corporation
+ * Copyright 2026 William Wanders
  */
 
 /*
@@ -140,6 +141,7 @@ xhci_event_process_psc(xhci_t *xhcip, xhci_trb_t *trb)
 		return (B_FALSE);
 	}
 
+	xhci_root_hub_warm_reset_inactive(xhcip, port);
 	xhci_root_hub_psc_callback(xhcip);
 	return (B_TRUE);
 }

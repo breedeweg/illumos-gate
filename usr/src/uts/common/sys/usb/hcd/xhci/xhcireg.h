@@ -164,6 +164,9 @@ extern "C" {
 #define	XHCI_PS_PR	0x00000010	/* RW - port reset */
 #define	XHCI_PS_PLS_GET(x)	(((x) >> 5) & 0xF) /* RW - port link state */
 #define	XHCI_PS_PLS_SET(x)	(((x) & 0xF) << 5) /* RW - port link state */
+#define	XHCI_PS_PLS_RXDETECT	0x5	/* USB 3: looking for a device */
+#define	XHCI_PS_PLS_INACTIVE	0x6	/* USB 3: SS.Inactive, link failed */
+#define	XHCI_PS_PLS_COMPLIANCE	0xA	/* USB 3: compliance mode */
 #define	XHCI_PS_PP	0x00000200	/* RW - port power */
 #define	XHCI_PS_SPEED_GET(x)	(((x) >> 10) & 0xF) /* RO - port speed */
 #define	XHCI_PS_PIC_GET(x)	(((x) >> 14) & 0x3) /* RW - port indicator */

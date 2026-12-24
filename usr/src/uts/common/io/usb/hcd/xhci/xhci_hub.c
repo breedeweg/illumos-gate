@@ -11,6 +11,7 @@
 
 /*
  * Copyright 2016 Joyent, Inc.
+ * Copyright 2026 William Wanders
  */
 
 /*
@@ -675,6 +676,65 @@ xhci_root_hub_psc_callback(xhci_t *xhcip)
 	mutex_exit(&xhcip->xhci_lock);
 
 	usba_hcdi_cb(ph, (usb_opaque_t)new, USB_CR_OK);
+}
+
+/*
+ * A USB 3 port whose link failed sits in SS.Inactive (or in compliance mode)
+ * and reports no connect until it gets a warm reset; hubd doesn't issue one.
+ * This happens to a device the firmware had in use when we reset the
+ * controller at attach. Warm-reset such a port: when it completes, the port
+ * reports its changes (and the connect) like any other, and hubd takes it
+ * from there. At most xhci_warm_reset_max times until the port is back in
+ * RxDetect, so a device whose link keeps failing doesn't keep us busy.
+ * port is a port number; 0 means all of them.
+ */
+uint_t xhci_warm_reset_max = 3;
+
+void
+xhci_root_hub_warm_reset_inactive(xhci_t *xhcip, uint_t port)
+{
+	uint_t first, last, i;
+
+	if (port == 0) {
+		first = 1;
+		last = xhcip->xhci_caps.xcap_max_ports;
+	} else {
+		first = last = port;
+	}
+
+	for (i = first; i <= last; i++) {
+		uint32_t reg, pls;
+
+		reg = xhci_get32(xhcip, XHCI_R_OPER, XHCI_PORTSC(i));
+		if (xhci_check_regs_acc(xhcip) != DDI_FM_OK)
+			return;
+
+		pls = XHCI_PS_PLS_GET(reg);
+		if (pls == XHCI_PS_PLS_RXDETECT)
+			xhcip->xhci_warm_resets[i] = 0;
+		if (pls != XHCI_PS_PLS_INACTIVE && pls != XHCI_PS_PLS_COMPLIANCE)
+			continue;
+
+		if (xhcip->xhci_warm_resets[i] >= xhci_warm_reset_max) {
+			if (xhcip->xhci_warm_resets[i] == xhci_warm_reset_max) {
+				xhci_log(xhcip, "!port %u: link still failed "
+				    "after %u warm resets, giving up", i,
+				    xhci_warm_reset_max);
+				xhcip->xhci_warm_resets[i]++;
+			}
+			continue;
+		}
+		xhcip->xhci_warm_resets[i]++;
+
+		xhci_log(xhcip, "!port %u: link state %u (%s), warm reset", i,
+		    pls, pls == XHCI_PS_PLS_INACTIVE ? "SS.Inactive" :
+		    "compliance");
+		reg &= ~XHCI_PS_CLEAR;
+		reg |= XHCI_PS_WPR;
+		xhci_put32(xhcip, XHCI_R_OPER, XHCI_PORTSC(i), reg);
+		if (xhci_check_regs_acc(xhcip) != DDI_FM_OK)
+			return;
+	}
 }
 
 void
