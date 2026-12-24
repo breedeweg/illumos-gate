@@ -22,6 +22,7 @@
  * Copyright 2008 Sun Microsystems, Inc.  All rights reserved.
  * Use is subject to license terms.
  * Copyright 2019 Joyent, Inc.
+ * Copyright 2026 William Wanders
  */
 
 
@@ -727,6 +728,18 @@ usba_check_intr_context(usb_cb_flags_t cb_flags)
 
 
 /*
+ * A bulk pipe has at most one request in the host controller; the others wait
+ * in the pipe's queue. When a request completes normally, start the next one
+ * before the client's callback instead of after it, so that the controller
+ * doesn't sit idle while the client handles the data (a network driver's
+ * callback takes the packet all the way up the stack). Callbacks still come in
+ * order: the next request's callback is queued on the same pipe, behind this
+ * one. Requests that complete with an error still wait for their callback
+ * (and any autoclearing) before the next one starts.
+ */
+int usba_bulk_start_early = 1;
+
+/*
  * usba_req_normal_cb:
  *	perform normal callback depending on request type
  */
@@ -809,6 +822,23 @@ usba_req_normal_cb(usba_req_wrapper_t *req_wrp)
 			    USBA_WRP2INTR_REQ(req_wrp));
 			break;
 		case USB_EP_ATTR_BULK:
+			if (usba_bulk_start_early) {
+				boolean_t next;
+
+				/*
+				 * Only on an idle pipe: on a closing one
+				 * usba_start_next_req() flushes the queue,
+				 * calling back the queued requests before
+				 * this one.
+				 */
+				mutex_enter(&ph_data->p_mutex);
+				next = (usba_get_ph_state(ph_data) ==
+				    USB_PIPE_STATE_IDLE &&
+				    ph_data->p_queue.next != NULL);
+				mutex_exit(&ph_data->p_mutex);
+				if (next)
+					usba_start_next_req(ph_data);
+			}
 			USBA_WRP2BULK_REQ(req_wrp)->bulk_cb(pipe_handle,
 			    USBA_WRP2BULK_REQ(req_wrp));
 			break;
