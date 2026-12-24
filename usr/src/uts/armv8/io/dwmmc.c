@@ -29,9 +29,11 @@
  * Clock: the controller's clock generator halves the CRU's clk_sdmmc0
  * (RK3288_CLKGEN_DIV in Linux), and the card clock is that, or that divided by
  * 2 * CLKDIV.  This driver doesn't program the CRU: it keeps what the firmware
- * set (EDK2's MshcDxe: 100 MHz, so 50 MHz here, dwmmc_bus_hz) and divides.  It
- * offers no high speed: at 50 MHz Rockchip wants the drive and sample phases
- * (CRU) set, which this driver can't do yet.  So default speed, 25 MHz, 4 bits.
+ * set (EDK2's MshcDxe: 100 MHz, so 50 MHz here, dwmmc_bus_hz) and divides.
+ * High speed (50 MHz, the divider bypassed) is offered when the firmware's
+ * _DSD says "cap-sd-highspeed" (and dwmmc_hispeed is set): the drive and
+ * sample phases (CRU) stay as the firmware set them, as for an ACPI OS they
+ * must.  The card clock never goes above the _DSD's "max-frequency".  4 bits.
  *
  * Read only by default (dwmmc_readonly): the card reports write protected, and
  * only the commands an SD card's initialization and reads need are let
@@ -159,6 +161,7 @@ typedef struct dwmmc_desc {
 int		dwmmc_readonly = 1;
 int		dwmmc_debug = 0;
 uint32_t	dwmmc_bus_hz = 50000000;	/* the CRU's clk_sdmmc0 / 2 */
+int		dwmmc_hispeed = 1;		/* high speed, if _DSD has it */
 
 typedef struct dwmmc {
 	dev_info_t		*dw_dip;
@@ -173,8 +176,10 @@ typedef struct dwmmc {
 	uint32_t		dw_fifo_depth;
 	uint32_t		dw_clock;	/* card clock, Hz */
 	uint32_t		dw_ctype;
-	boolean_t		dw_need_init;	/* CMD_INIT on the next command */
+	boolean_t		dw_need_init;	/* CMD_INIT on the next one */
 	boolean_t		dw_readonly;
+	boolean_t		dw_hispeed;	/* high speed offered */
+	uint32_t		dw_max_hz;	/* "max-frequency" */
 
 	timeout_id_t		dw_busy_tid;	/* R1b done, to report */
 
@@ -292,6 +297,7 @@ dwmmc_set_clock(dwmmc_t *dw, uint32_t hz)
 		dw->dw_clock = 0;
 		return (SDA_EOK);
 	}
+	hz = MIN(hz, dw->dw_max_hz);
 	if (hz >= dwmmc_bus_hz) {
 		div = 0;
 		actual = dwmmc_bus_hz;
@@ -745,8 +751,10 @@ dwmmc_getprop(void *arg, sda_prop_t prop, uint32_t *val)
 	case SDA_PROP_CAP_4BITS:
 		*val = B_TRUE;
 		break;
-	case SDA_PROP_CAP_8BITS:
 	case SDA_PROP_CAP_HISPEED:
+		*val = dw->dw_hispeed;
+		break;
+	case SDA_PROP_CAP_8BITS:
 	case SDA_PROP_CAP_INTR:
 	case SDA_PROP_CAP_NOPIO:
 		*val = B_FALSE;
@@ -792,7 +800,11 @@ dwmmc_setprop(void *arg, sda_prop_t prop, uint32_t val)
 		}
 		break;
 	case SDA_PROP_HISPEED:
-		rv = (val == 0) ? SDA_EOK : SDA_ENOTSUP;
+		/*
+		 * Nothing to program for 3.3 V high speed: the card's timing
+		 * changed with its CMD6 switch, and sda sets the clock next.
+		 */
+		rv = (val == 0 || dw->dw_hispeed) ? SDA_EOK : SDA_ENOTSUP;
 		break;
 	default:
 		rv = SDA_ENOTSUP;
@@ -940,6 +952,17 @@ dwmmc_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		dw->dw_fifo_depth = (uint32_t)ddi_prop_get_int(DDI_DEV_T_ANY,
 		    dip, DDI_PROP_DONTPASS, "fifo-depth", 0);
 	}
+	dw->dw_max_hz = (uint32_t)ddi_prop_get_int64(DDI_DEV_T_ANY, dip,
+	    DDI_PROP_DONTPASS, "max-frequency", 0);
+	if (dw->dw_max_hz == 0) {
+		dw->dw_max_hz = (uint32_t)ddi_prop_get_int(DDI_DEV_T_ANY, dip,
+		    DDI_PROP_DONTPASS, "max-frequency", 0);
+	}
+	if (dw->dw_max_hz == 0)
+		dw->dw_max_hz = dwmmc_bus_hz;
+	dw->dw_hispeed = (dwmmc_hispeed != 0 && dw->dw_max_hz >= 50000000 &&
+	    ddi_prop_exists(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "cap-sd-highspeed"));
 	if (dw->dw_fifo_depth == 0) {
 		/* the reset value of RX_WMark is depth - 1 */
 		dw->dw_fifo_depth = ((GET32(dw, DW_FIFOTH) >> 16) & 0xfff) + 1;
@@ -994,8 +1017,10 @@ dwmmc_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		goto fail;
 	}
 
-	dev_err(dip, CE_CONT, "?DW MSHC version %x, FIFO %u words, %s\n",
-	    dw->dw_verid, dw->dw_fifo_depth,
+	dev_err(dip, CE_CONT, "?DW MSHC version %x, FIFO %u words, "
+	    "up to %u Hz%s, %s\n", dw->dw_verid, dw->dw_fifo_depth,
+	    dw->dw_max_hz,
+	    dw->dw_hispeed ? " (high speed)" : "",
 	    dw->dw_readonly ? "read only" : "read-write");
 	ddi_report_dev(dip);
 	return (DDI_SUCCESS);
