@@ -171,6 +171,7 @@
 #define	HOST_CONTROL_DMA_ADMA64		(3 << 3)
 #define	HOST_CONTROL_DMA_MASK		(0x3 << 3)
 #define	HOST_CONTROL_CARD_DETECT_TEST	BIT(6)
+#define	HOST_CONTROL_DATA_WIDTH_8	BIT(5)		/* SDHCI 3: 8 bits */
 #define	HOST_CONTROL_CARD_DETECT_SEL	BIT(7)
 
 /* REG_POWER_CONTROL bits */
@@ -264,6 +265,7 @@
 #define	CAPAB_MAXBLK_1K			(1 << 16)
 #define	CAPAB_MAXBLK_2K			(2 << 16)
 #define	CAPAB_MAXBLK_MASK		(0x3 << 16)
+#define	CAPAB_8BIT			BIT(18)		/* embedded, 8 bits */
 #define	CAPAB_ADMA2			BIT(19)
 #define	CAPAB_ADMA1			BIT(20)
 #define	CAPAB_HIGH_SPEED		BIT(21)

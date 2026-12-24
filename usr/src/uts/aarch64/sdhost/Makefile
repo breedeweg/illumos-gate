@@ -66,7 +66,7 @@ CFLAGS += $(CCVERBOSE)
 #
 # dependency on sda module
 #
-LDFLAGS += -Nmisc/sda
+LDFLAGS += -Nmisc/sda -Nmisc/acpica
 
 #
 #	Default build targets.

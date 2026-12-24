@@ -23,6 +23,10 @@
  */
 
 #include "sdhost.h"
+#if defined(__aarch64__)
+#include <sys/acpi/acpi.h>
+#include <sys/acpica.h>
+#endif
 
 typedef	struct sdstats	sdstats_t;
 typedef	struct sdslot	sdslot_t;
@@ -61,6 +65,14 @@ struct sdslot {
 	uint32_t		ss_ocr;		/* OCR formatted voltages */
 	uint16_t		ss_mode;
 	boolean_t		ss_suspended;
+	/* a platform (not PCI) slot */
+	boolean_t		ss_nonremovable; /* soldered: eMMC */
+	boolean_t		ss_readonly;	/* see sdhost_cmd_allowed() */
+	boolean_t		ss_rk;		/* Rockchip DWC MSHC */
+	boolean_t		ss_platform;	/* not on PCI */
+	size_t			ss_bouncesz;
+	uint16_t		ss_vendor1;	/* DWC MSHC vendor area 1 */
+	dev_info_t		*ss_dip;
 	sdstats_t		ss_stats;
 #define	ss_ncmd			ss_stats.ks_ncmd.value.ui64
 #define	ss_ixfr			ss_stats.ks_ixfr.value.ui64
@@ -99,6 +111,12 @@ struct sdslot {
  * But doing so means that we'll almost never have to resort to PIO.
  */
 #define	SDHOST_BOUNCESZ		65536
+/*
+ * A platform slot's: blkdev's transfers are this big, which saves commands.
+ * It is aligned to its size, so SDMA never stops at its 512K boundary (which
+ * sdhost_slot_intr() doesn't restart).
+ */
+#define	SDHOST_PLAT_BOUNCESZ	(512 * 1024)
 
 /*
  * Per controller state.
@@ -270,6 +288,269 @@ _info(struct modinfo *modinfop)
 	return (mod_info(&modlinkage, modinfop));
 }
 
+
+/*
+ * A platform (ACPI) SDHCI, not on PCI: one slot, register set 0.
+ *
+ * - "sdhci-caps-mask" and "sdhci-caps" (_DSD, as Linux's sdhci): the
+ *   capabilities are (register & ~mask) | caps.
+ * - RKCP0D40 is the eMMC controller of the Rockchip RK356x, a Synopsys DWC
+ *   MSHC (Linux: sdhci-of-dwcmshc, rk35xx).  Its SDHCI clock divider has no
+ *   effect: the card clock is the CRU's, which the firmware's _DSM sets
+ *   (375 kHz, 24, 50, 100, 150 or 200 MHz).  The DLL is bypassed: only
+ *   speeds up to 52 MHz.  It is an eMMC, so non-removable.
+ * - sdhost_platform_readonly (default 1): a platform slot only takes
+ *   commands that cannot change the card's contents or its boot set-up
+ *   (sdhost_cmd_allowed()), and reports itself write protected.  The board
+ *   this was brought up on boots from that eMMC.
+ */
+int sdhost_platform_readonly = 1;
+
+/*
+ * With sdhost_platform_readonly 0, writes (CMD24, CMD25) to a platform slot
+ * go through only wholly inside [sdhost_write_lo, sdhost_write_hi) (in
+ * sectors: a sector-addressed card's argument); everything else is refused as
+ * in read-only mode.  sdhost_write_hi 0: no window, every command goes through.
+ * Set both before attaching (modload sdhost, then mdb -kw).
+ */
+uint64_t sdhost_write_lo = 0;
+uint64_t sdhost_write_hi = 0;
+
+#define	RK_DWCMSHC_HID			"RKCP0D40"
+#define	DWCMSHC_P_VENDOR_AREA1		0xe8
+#define	DWCMSHC_AREA1_MASK		0xfff
+#define	DWCMSHC_HOST_CTRL3		0x8	/* in vendor area 1 */
+#define	DWCMSHC_EMMC_DLL_CTRL		0x800
+#define	DWCMSHC_EMMC_DLL_RXCLK		0x804
+#define	DWCMSHC_EMMC_DLL_TXCLK		0x808
+#define	DWCMSHC_EMMC_DLL_STRBIN		0x80c
+#define	DWCMSHC_EMMC_DLL_CMDOUT		0x810
+#define	DWCMSHC_EMMC_MISC_CON		0x81c
+#define	MISC_INTCLK_EN			BIT(1)
+#define	DWCMSHC_EMMC_DLL_START		BIT(0)
+#define	DWCMSHC_EMMC_DLL_BYPASS		BIT(24)
+#define	DWCMSHC_EMMC_DLL_DLYENA		BIT(27)
+#define	DLL_RXCLK_ORI_GATE		BIT(31)
+#define	DLL_STRBIN_DELAY_NUM_SEL	BIT(26)
+#define	DLL_STRBIN_DELAY_NUM_OFFSET	16
+#define	DLL_STRBIN_DELAY_NUM_DEFAULT	0x16
+
+static boolean_t
+sdhost_is_pci(dev_info_t *dip)
+{
+	return (ddi_prop_exists(DDI_DEV_T_ANY, dip, DDI_PROP_DONTPASS,
+	    "vendor-id") != 0);
+}
+
+static boolean_t
+sdhost_compatible(dev_info_t *dip, const char *name)
+{
+	char		**compat;
+	uint_t		n, i;
+	boolean_t	found = B_FALSE;
+
+	if (ddi_prop_lookup_string_array(DDI_DEV_T_ANY, dip,
+	    DDI_PROP_DONTPASS, "compatible", &compat, &n) != DDI_SUCCESS) {
+		return (B_FALSE);
+	}
+	for (i = 0; i < n; i++) {
+		if (strcmp(compat[i], name) == 0)
+			found = B_TRUE;
+	}
+	ddi_prop_free(compat);
+	return (found);
+}
+
+/*
+ * The firmware's clock method: _DSM 434addb0-8ff3-49d5-a724-95844b79ad1f,
+ * function 1, the wanted rate in Hz; returns the rate set (the highest it
+ * has at or below it), 0 if none.
+ */
+static uint32_t
+sdhost_rk_dsm_clock(sdslot_t *ss, uint32_t hz)
+{
+#if defined(__aarch64__)
+	static uint8_t uuid[16] = {
+		0xb0, 0xdd, 0x4a, 0x43, 0xf3, 0x8f, 0xd5, 0x49,
+		0xa7, 0x24, 0x95, 0x84, 0x4b, 0x79, 0xad, 0x1f
+	};
+	ACPI_HANDLE	hdl;
+	ACPI_OBJECT	args[4], pkg, *ret;
+	ACPI_OBJECT_LIST arglist;
+	ACPI_BUFFER	rb = { ACPI_ALLOCATE_BUFFER, NULL };
+	uint32_t	rate = 0;
+
+	if (ACPI_FAILURE(acpica_get_handle(ss->ss_dip, &hdl))) {
+		return (0);
+	}
+	pkg.Type = ACPI_TYPE_INTEGER;
+	pkg.Integer.Value = hz;
+	args[0].Type = ACPI_TYPE_BUFFER;
+	args[0].Buffer.Length = sizeof (uuid);
+	args[0].Buffer.Pointer = uuid;
+	args[1].Type = ACPI_TYPE_INTEGER;
+	args[1].Integer.Value = 0;
+	args[2].Type = ACPI_TYPE_INTEGER;
+	args[2].Integer.Value = 1;
+	args[3].Type = ACPI_TYPE_PACKAGE;
+	args[3].Package.Count = 1;
+	args[3].Package.Elements = &pkg;
+	arglist.Count = 4;
+	arglist.Pointer = args;
+
+	if (ACPI_SUCCESS(AcpiEvaluateObject(hdl, "_DSM", &arglist, &rb)) &&
+	    rb.Pointer != NULL) {
+		ret = rb.Pointer;
+		if (ret->Type == ACPI_TYPE_INTEGER)
+			rate = (uint32_t)ret->Integer.Value;
+	}
+	if (rb.Pointer != NULL)
+		AcpiOsFree(rb.Pointer);
+	return (rate);
+#else
+	return (0);
+#endif
+}
+
+/* after a full reset: what Linux's rk35xx init and reset do */
+static void
+sdhost_rk_reset(sdslot_t *ss)
+{
+	uint32_t	v;
+
+	PUT32(ss, DWCMSHC_EMMC_MISC_CON,
+	    GET32(ss, DWCMSHC_EMMC_MISC_CON) | MISC_INTCLK_EN);
+	PUT32(ss, ss->ss_vendor1 + DWCMSHC_HOST_CTRL3, 0);
+	PUT32(ss, DWCMSHC_EMMC_DLL_TXCLK, 0);
+	PUT32(ss, DWCMSHC_EMMC_DLL_STRBIN, 0);
+	v = GET32(ss, ss->ss_vendor1 + DWCMSHC_HOST_CTRL3);
+	(void) v;
+}
+
+static sda_err_t
+sdhost_rk_set_clock(sdslot_t *ss, uint32_t hz)
+{
+	uint32_t	rate;
+	uint32_t	v;
+	int		count;
+
+	ss->ss_cardclk = 0;
+	PUT16(ss, REG_CLOCK_CONTROL, 0);
+	if (hz == 0) {
+		return (SDA_EOK);
+	}
+	/* the DLL isn't set up: 52 MHz at most */
+	hz = min(hz, 52000000);
+	if (hz <= 400000)
+		hz = 375000;	/* the identification rate it has */
+	if ((rate = sdhost_rk_dsm_clock(ss, hz)) == 0) {
+		sda_host_log(ss->ss_host, ss->ss_num,
+		    "The firmware set no clock for %u Hz", hz);
+		return (SDA_EINVAL);
+	}
+
+	if ((rate > 25000000) && ((ss->ss_capab & CAPAB_HIGH_SPEED) != 0)) {
+		SET8(ss, REG_HOST_CONTROL, HOST_CONTROL_HIGH_SPEED_EN);
+	} else {
+		CLR8(ss, REG_HOST_CONTROL, HOST_CONTROL_HIGH_SPEED_EN);
+	}
+
+	/* no command conflict check; no internal clock gating */
+	v = GET32(ss, ss->ss_vendor1 + DWCMSHC_HOST_CTRL3);
+	v &= ~BIT(0);
+	v |= BIT(4);
+	PUT32(ss, ss->ss_vendor1 + DWCMSHC_HOST_CTRL3, v);
+
+	/* DLL off, sample and drive clocks reset (bypass and start) */
+	PUT32(ss, DWCMSHC_EMMC_DLL_CTRL,
+	    DWCMSHC_EMMC_DLL_BYPASS | DWCMSHC_EMMC_DLL_START);
+	PUT32(ss, DWCMSHC_EMMC_DLL_RXCLK, DLL_RXCLK_ORI_GATE);
+	PUT32(ss, DWCMSHC_EMMC_DLL_TXCLK, 0);
+	PUT32(ss, DWCMSHC_EMMC_DLL_CMDOUT, 0);
+	PUT32(ss, DWCMSHC_EMMC_DLL_STRBIN, DWCMSHC_EMMC_DLL_DLYENA |
+	    DLL_STRBIN_DELAY_NUM_SEL |
+	    (DLL_STRBIN_DELAY_NUM_DEFAULT << DLL_STRBIN_DELAY_NUM_OFFSET));
+
+	/* the divider field has no effect here: leave it 0 */
+	PUT16(ss, REG_CLOCK_CONTROL, CLOCK_CONTROL_INT_CLOCK_EN);
+	for (count = 100000; count; count -= 10) {
+		v = GET16(ss, REG_CLOCK_CONTROL);
+		if (v & CLOCK_CONTROL_INT_CLOCK_STABLE) {
+			PUT16(ss, REG_CLOCK_CONTROL, v |
+			    CLOCK_CONTROL_SD_CLOCK_EN);
+			ss->ss_cardclk = rate;
+			return (SDA_EOK);
+		}
+		drv_usecwait(10);
+	}
+	return (SDA_ETIME);
+}
+
+/*
+ * The commands a read-only slot takes: identification, selection, status,
+ * reads, stop, block length, and of CMD6 SWITCH only the bus width and high
+ * speed timing bytes of EXT_CSD (both volatile).  Never a write, erase,
+ * lock, write protection, CSD programming, or any other EXT_CSD byte (such
+ * as PARTITION_CONFIG, which chooses the boot partition).
+ */
+static boolean_t
+sdhost_cmd_allowed(sdslot_t *ss, sda_cmd_t *cmdp)
+{
+	uint32_t	arg = cmdp->sc_argument;
+	uint8_t		index, value;
+
+	if (!ss->ss_readonly) {
+		if (sdhost_write_hi == 0) {
+			return (B_TRUE);	/* no window */
+		}
+		if (cmdp->sc_index == 24 || cmdp->sc_index == 25) {
+			uint64_t n = (cmdp->sc_index == 24) ? 1 :
+			    cmdp->sc_nblks;
+			return ((cmdp->sc_flags & SDA_CMDF_WRITE) != 0 &&
+			    cmdp->sc_blksz == 512 && n != 0 &&
+			    arg >= sdhost_write_lo &&
+			    (uint64_t)arg + n <= sdhost_write_hi);
+		}
+	}
+	if (cmdp->sc_flags & SDA_CMDF_WRITE) {
+		return (B_FALSE);
+	}
+	switch (cmdp->sc_index) {
+	case 0:		/* GO_IDLE */
+	case 1:		/* MMC SEND_OP_COND */
+	case 2:		/* ALL_SEND_CID */
+	case 3:		/* SET/SEND_RELATIVE_ADDR */
+	case 5:		/* SDIO probe; MMC sleep: not issued */
+	case 7:		/* SELECT_CARD */
+	case 8:		/* SD SEND_IF_COND, MMC SEND_EXT_CSD */
+	case 9:		/* SEND_CSD */
+	case 10:	/* SEND_CID */
+	case 12:	/* STOP_TRANSMISSION */
+	case 13:	/* SEND_STATUS */
+	case 16:	/* SET_BLOCKLEN */
+	case 17:	/* READ_SINGLE_BLOCK */
+	case 18:	/* READ_MULTIPLE_BLOCK */
+	case 41:	/* SD SEND_OP_COND (after 55) */
+	case 55:	/* APP_CMD */
+		return (B_TRUE);
+	case 6:
+		/* MMC SWITCH, write byte: [25:24] 3, [23:16] index, [15:8] */
+		index = (arg >> 16) & 0xff;
+		value = (arg >> 8) & 0xff;
+		if (((arg >> 24) & 3) != 3 || (arg & 7) != 0 ||
+		    (arg >> 26) != 0) {
+			return (B_FALSE);
+		}
+		if (index == 183 && value <= 2)		/* BUS_WIDTH */
+			return (B_TRUE);
+		if (index == 185 && value <= 1)		/* HS_TIMING */
+			return (B_TRUE);
+		return (B_FALSE);
+	default:
+		return (B_FALSE);
+	}
+}
+
 int
 sdhost_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 {
@@ -322,6 +603,18 @@ sdhost_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	shp->sh_dmaattr.dma_attr_flags = 0;
 
 	/*
+	 * A platform SDHCI: one slot, register set 0.
+	 */
+	if (!sdhost_is_pci(dip)) {
+		shp->sh_numslots = 1;
+		bar = 0;
+		/* the bounce buffer: SDHOST_PLAT_BOUNCESZ, aligned to it */
+		shp->sh_dmaattr.dma_attr_align = SDHOST_PLAT_BOUNCESZ;
+		shp->sh_dmaattr.dma_attr_maxxfer = SDHOST_PLAT_BOUNCESZ;
+		goto setup_intr;
+	}
+
+	/*
 	 * PCI configuration access to figure out number of slots present.
 	 */
 	if (pci_config_setup(dip, &pcih) != DDI_SUCCESS) {
@@ -356,6 +649,7 @@ sdhost_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 
 	pci_config_teardown(&pcih);
 
+setup_intr:
 	/*
 	 * Setup interrupts ... supports the new DDI interrupt API.  This
 	 * will support MSI or MSI-X interrupts if a device is found to
@@ -549,6 +843,10 @@ sdhost_set_clock(sdslot_t *ss, uint32_t hz)
 	uint32_t	clk;
 	int		count;
 
+	if (ss->ss_rk) {
+		return (sdhost_rk_set_clock(ss, hz));
+	}
+
 	/*
 	 * Shut off the clock to begin.
 	 */
@@ -644,6 +942,16 @@ sdhost_soft_reset(sdslot_t *ss, uint8_t bits)
 	PUT8(ss, REG_SOFT_RESET, bits);
 	for (count = 100000; count != 0; count -= 10) {
 		if ((GET8(ss, REG_SOFT_RESET) & bits) == 0) {
+			if (bits == SOFT_RESET_ALL) {
+				if (ss->ss_rk)
+					sdhost_rk_reset(ss);
+				/* no card detect pin: say "inserted" */
+				if (ss->ss_nonremovable) {
+					SET8(ss, REG_HOST_CONTROL,
+					    HOST_CONTROL_CARD_DETECT_SEL |
+					    HOST_CONTROL_CARD_DETECT_TEST);
+				}
+			}
 			return (SDA_EOK);
 		}
 		drv_usecwait(10);
@@ -1054,7 +1362,9 @@ sdhost_init_slot(dev_info_t *dip, sdhost_t *shp, int num, int bar)
 		return (DDI_FAILURE);
 	}
 
-	rv = ddi_dma_mem_alloc(ss->ss_bufdmah, SDHOST_BOUNCESZ,
+	ss->ss_bouncesz = sdhost_is_pci(dip) ? SDHOST_BOUNCESZ :
+	    SDHOST_PLAT_BOUNCESZ;
+	rv = ddi_dma_mem_alloc(ss->ss_bufdmah, ss->ss_bouncesz,
 	    &sdhost_bufattr, DDI_DMA_CONSISTENT, DDI_DMA_SLEEP, NULL,
 	    &ss->ss_bounce, &blen, &ss->ss_bufacch);
 	if (rv != DDI_SUCCESS) {
@@ -1068,6 +1378,12 @@ sdhost_init_slot(dev_info_t *dip, sdhost_t *shp, int num, int bar)
 	if ((rv != DDI_DMA_MAPPED) || (ndmac != 1)) {
 		cmn_err(CE_WARN, "Failed to bind DMA bounce buffer (%d, %u)!",
 		    rv, ndmac);
+		return (DDI_FAILURE);
+	}
+	if ((ss->ss_bufdmac.dmac_laddress >> 19) !=
+	    ((ss->ss_bufdmac.dmac_laddress + ss->ss_bouncesz - 1) >> 19)) {
+		cmn_err(CE_WARN, "DMA bounce buffer 0x%llx crosses a 512K "
+		    "boundary", (u_longlong_t)ss->ss_bufdmac.dmac_laddress);
 		return (DDI_FAILURE);
 	}
 
@@ -1115,11 +1431,49 @@ sdhost_init_slot(dev_info_t *dip, sdhost_t *shp, int num, int bar)
 		return (DDI_FAILURE);
 	}
 
+	ss->ss_dip = dip;
+	if (!sdhost_is_pci(dip)) {
+		ss->ss_platform = B_TRUE;
+		ss->ss_readonly = (sdhost_platform_readonly != 0);
+		if (!ss->ss_readonly && sdhost_write_hi != 0) {
+			cmn_err(CE_NOTE, "sdhost%d: writes only to sectors "
+			    "%llu-%llu", ddi_get_instance(dip),
+			    (u_longlong_t)sdhost_write_lo,
+			    (u_longlong_t)sdhost_write_hi - 1);
+		}
+		if (sdhost_compatible(dip, RK_DWCMSHC_HID)) {
+			ss->ss_rk = B_TRUE;
+			ss->ss_nonremovable = B_TRUE;
+			ss->ss_vendor1 = GET16(ss, DWCMSHC_P_VENDOR_AREA1) &
+			    DWCMSHC_AREA1_MASK;
+		}
+		if (PROPSET("non-removable"))
+			ss->ss_nonremovable = B_TRUE;
+	}
+
 	/* reset before reading capabilities */
 	if (sdhost_soft_reset(ss, SOFT_RESET_ALL) != SDA_EOK)
 		return (DDI_FAILURE);
 
-	capab = GET64(ss, REG_CAPAB) & 0xffffffffU; /* upper bits reserved */
+	if (sdhost_is_pci(dip)) {
+		capab = GET64(ss, REG_CAPAB) & 0xffffffffU; /* upper reserved */
+	} else {
+		/* 32 bit accesses only; the upper word isn't used */
+		int64_t	mask, caps;
+
+		capab = GET32(ss, REG_CAPAB);
+		mask = ddi_prop_get_int64(DDI_DEV_T_ANY, dip,
+		    DDI_PROP_DONTPASS, "sdhci-caps-mask", 0);
+		caps = ddi_prop_get_int64(DDI_DEV_T_ANY, dip,
+		    DDI_PROP_DONTPASS, "sdhci-caps", 0);
+		capab = (capab & ~(uint32_t)mask) | (uint32_t)caps;
+		cmn_err(CE_CONT, "?sdhost%d: platform slot, capabilities "
+		    "0x%x (register 0x%x)%s%s%s\n", ddi_get_instance(dip),
+		    capab, GET32(ss, REG_CAPAB),
+		    ss->ss_rk ? ", Rockchip DWC MSHC" : "",
+		    ss->ss_nonremovable ? ", non-removable" : "",
+		    ss->ss_readonly ? ", read only" : "");
+	}
 	ss->ss_capab = capab;
 
 	/* host voltages in OCR format */
@@ -1153,6 +1507,13 @@ sdhost_init_slot(dev_info_t *dip, sdhost_t *shp, int num, int bar)
 	 * up.
 	 */
 	clk = ((capab & CAPAB_TIMEOUT_FREQ_MASK) >> CAPAB_TIMEOUT_FREQ_SHIFT);
+	if (ss->ss_rk) {
+		/* clocks from the CRU; timeout value broken: the maximum */
+		ss->ss_tmoutclk = 14;
+		ss->ss_tmusecs = 0;
+		sdhost_enable_interrupts(ss);
+		return (DDI_SUCCESS);
+	}
 	if ((ss->ss_baseclk == 0) || (clk == 0)) {
 		cmn_err(CE_WARN, "Unable to determine clock frequencies");
 		return (DDI_FAILURE);
@@ -1397,6 +1758,14 @@ sdhost_cmd(void *arg, sda_cmd_t *cmdp)
 		return (SDA_EINVAL);
 	}
 
+	if (ss->ss_platform && !sdhost_cmd_allowed(ss, cmdp)) {
+		sda_host_log(ss->ss_host, ss->ss_num, "refused CMD%d "
+		    "(argument 0x%x, %u blocks)%s", cmdp->sc_index,
+		    cmdp->sc_argument, cmdp->sc_nblks,
+		    ss->ss_readonly ? ": read only" : ": outside the window");
+		return (SDA_EWPROTECT);
+	}
+
 	mutex_enter(&ss->ss_lock);
 	if (ss->ss_suspended) {
 		mutex_exit(&ss->ss_lock);
@@ -1436,7 +1805,7 @@ sdhost_cmd(void *arg, sda_cmd_t *cmdp)
 		 */
 		if (((ss->ss_capab & CAPAB_SDMA) != 0) &&
 		    ((ss->ss_flags & SDFLAG_FORCE_PIO) == 0) &&
-		    ((blksz * nblks) <= SDHOST_BOUNCESZ)) {
+		    ((blksz * nblks) <= ss->ss_bouncesz)) {
 
 			if (cmdp->sc_flags & SDA_CMDF_WRITE) {
 				/*
@@ -1509,7 +1878,7 @@ sdhost_getprop(void *arg, sda_prop_t prop, uint32_t *val)
 	}
 	switch (prop) {
 	case SDA_PROP_INSERTED:
-		if (CHECK_STATE(ss, CARD_INSERTED)) {
+		if (ss->ss_nonremovable || CHECK_STATE(ss, CARD_INSERTED)) {
 			*val = B_TRUE;
 		} else {
 			*val = B_FALSE;
@@ -1517,7 +1886,11 @@ sdhost_getprop(void *arg, sda_prop_t prop, uint32_t *val)
 		break;
 
 	case SDA_PROP_WPROTECT:
-		if (CHECK_STATE(ss, WRITE_ENABLE)) {
+		if (ss->ss_readonly) {
+			*val = B_TRUE;
+		} else if (ss->ss_nonremovable) {
+			*val = B_FALSE;	/* no write protect pin */
+		} else if (CHECK_STATE(ss, WRITE_ENABLE)) {
 			*val = B_FALSE;
 		} else {
 			*val = B_TRUE;
@@ -1554,9 +1927,14 @@ sdhost_getprop(void *arg, sda_prop_t prop, uint32_t *val)
 		*val = B_FALSE;
 		break;
 
-	case SDA_PROP_CAP_INTR:
 	case SDA_PROP_CAP_8BITS:
+		*val = ((ss->ss_capab & CAPAB_8BIT) != 0) ? B_TRUE : B_FALSE;
+		break;
+	case SDA_PROP_CAP_INTR:
 		*val = B_FALSE;
+		break;
+	case SDA_PROP_MAXXFER:
+		*val = (uint32_t)ss->ss_bouncesz;
 		break;
 
 	default:
@@ -1598,11 +1976,22 @@ sdhost_setprop(void *arg, sda_prop_t prop, uint32_t val)
 		switch (val) {
 		case 1:
 			ss->ss_width = val;
-			CLR8(ss, REG_HOST_CONTROL, HOST_CONTROL_DATA_WIDTH);
+			CLR8(ss, REG_HOST_CONTROL, HOST_CONTROL_DATA_WIDTH |
+			    HOST_CONTROL_DATA_WIDTH_8);
 			break;
 		case 4:
 			ss->ss_width = val;
+			CLR8(ss, REG_HOST_CONTROL, HOST_CONTROL_DATA_WIDTH_8);
 			SET8(ss, REG_HOST_CONTROL, HOST_CONTROL_DATA_WIDTH);
+			break;
+		case 8:
+			if ((ss->ss_capab & CAPAB_8BIT) == 0) {
+				rv = SDA_EINVAL;
+				break;
+			}
+			ss->ss_width = val;
+			CLR8(ss, REG_HOST_CONTROL, HOST_CONTROL_DATA_WIDTH);
+			SET8(ss, REG_HOST_CONTROL, HOST_CONTROL_DATA_WIDTH_8);
 			break;
 		default:
 			rv = SDA_EINVAL;
@@ -1610,13 +1999,18 @@ sdhost_setprop(void *arg, sda_prop_t prop, uint32_t val)
 		break;
 
 	case SDA_PROP_OCR:
+		/*
+		 * The host's voltages are reported as OCR_18_19V, OCR_30_31V
+		 * and OCR_32_33V (sdhost_init_slot()); take either bit of
+		 * each pair.
+		 */
 		val &= ss->ss_ocr;
 
-		if (val & OCR_17_18V) {
+		if (val & (OCR_17_18V | OCR_18_19V)) {
 			PUT8(ss, REG_POWER_CONTROL, POWER_CONTROL_18V);
 			PUT8(ss, REG_POWER_CONTROL, POWER_CONTROL_18V |
 			    POWER_CONTROL_BUS_POWER);
-		} else if (val & OCR_29_30V) {
+		} else if (val & (OCR_29_30V | OCR_30_31V)) {
 			PUT8(ss, REG_POWER_CONTROL, POWER_CONTROL_30V);
 			PUT8(ss, REG_POWER_CONTROL, POWER_CONTROL_30V |
 			    POWER_CONTROL_BUS_POWER);
