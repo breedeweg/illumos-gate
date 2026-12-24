@@ -63,7 +63,6 @@ static char *acpidev_device_hid_skiplist[] = {
  * Other well known _HID values we might want to add support for include:
  * - LNRO0005: VirtIO-MMIO
  * - LNRO001E: Qemu MMIO AHCI
- * - PNP0D10 : XHCI-compliant USB controller with standard debug
  * - PNP0D40 : SDA standard-compliant SD host controller
  * - PNP0C02 : General ID for reserving resources (Motherboard Resources)
  */
@@ -71,6 +70,7 @@ static char *acpidev_device_well_known_hids[] = {
 	ACPIDEV_HID_ARM_PL011,
 	ACPIDEV_HID_DW_APB_UART,	/* asy(4D) */
 	ACPIDEV_HID_NS16550,		/* asy(4D) */
+	ACPIDEV_HID_XHCI,		/* xhci(4D), on a platform bus */
 	ACPIDEV_HID_GED,
 	ACPIDEV_HID_PWRBTN,
 };

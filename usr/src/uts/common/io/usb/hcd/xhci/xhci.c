@@ -12,6 +12,7 @@
 /*
  * Copyright (c) 2019, Joyent, Inc.
  * Copyright 2024 Oxide Computer Company
+ * Copyright 2026 William Wanders
  */
 
 /*
@@ -756,9 +757,19 @@
 /*
  * We want to use the first BAR to access its registers. The regs[] array is
  * ordered based on the rules for the PCI supplement to IEEE 1275. So regs[1]
- * will always be the first BAR.
+ * will always be the first BAR. A controller on a platform bus (an ACPI
+ * PNP0D10 device, say) has no configuration space: its registers are regs[0].
  */
-#define	XHCI_REG_NUMBER	1
+#define	XHCI_REG_NUMBER_PCI	1
+#define	XHCI_REG_NUMBER_MMIO	0
+#define	XHCI_REG_NUMBER(x)	\
+	((x)->xhci_pci ? XHCI_REG_NUMBER_PCI : XHCI_REG_NUMBER_MMIO)
+
+/*
+ * The USB release number (SBRN, in PCI configuration space) of a controller
+ * that has none: report USB 3.0.
+ */
+#define	XHCI_MMIO_USBREV	0x30
 
 /*
  * This task queue exists as a global taskq that is used for resetting the
@@ -1109,6 +1120,12 @@ xhci_fm_init(xhci_t *xhcip)
 		xhcip->xhci_fm_caps &= def;
 	}
 
+	/* Error reports and the error callback are PCI ones. */
+	if (!xhcip->xhci_pci) {
+		xhcip->xhci_fm_caps &=
+		    ~(DDI_FM_EREPORT_CAPABLE | DDI_FM_ERRCB_CAPABLE);
+	}
+
 	if (xhcip->xhci_fm_caps == 0)
 		return;
 
@@ -1153,7 +1170,7 @@ xhci_regs_map(xhci_t *xhcip)
 	int ret;
 	ddi_device_acc_attr_t da;
 
-	if (ddi_dev_regsize(xhcip->xhci_dip, XHCI_REG_NUMBER, &memsize) !=
+	if (ddi_dev_regsize(xhcip->xhci_dip, XHCI_REG_NUMBER(xhcip), &memsize) !=
 	    DDI_SUCCESS) {
 		xhci_error(xhcip, "failed to get register set size");
 		return (B_FALSE);
@@ -1169,7 +1186,7 @@ xhci_regs_map(xhci_t *xhcip)
 		da.devacc_attr_access = DDI_DEFAULT_ACC;
 	}
 
-	ret = ddi_regs_map_setup(xhcip->xhci_dip, XHCI_REG_NUMBER,
+	ret = ddi_regs_map_setup(xhcip->xhci_dip, XHCI_REG_NUMBER(xhcip),
 	    &xhcip->xhci_regs_base, 0, memsize, &da, &xhcip->xhci_regs_handle);
 
 	if (ret != DDI_SUCCESS) {
@@ -1226,7 +1243,11 @@ xhci_read_params(xhci_t *xhcip)
 	 */
 	capreg = xhci_get32(xhcip, XHCI_R_CAP, XHCI_CAPLENGTH);
 	vers = XHCI_VERSION_MASK(capreg);
-	usb = pci_config_get8(xhcip->xhci_cfg_handle, PCI_XHCI_USBREV);
+	if (xhcip->xhci_pci) {
+		usb = pci_config_get8(xhcip->xhci_cfg_handle, PCI_XHCI_USBREV);
+	} else {
+		usb = XHCI_MMIO_USBREV;
+	}
 	struc1 = xhci_get32(xhcip, XHCI_R_CAP, XHCI_HCSPARAMS1);
 	struc2 = xhci_get32(xhcip, XHCI_R_CAP, XHCI_HCSPARAMS2);
 	struc3 = xhci_get32(xhcip, XHCI_R_CAP, XHCI_HCSPARAMS3);
@@ -2051,6 +2072,25 @@ xhci_cleanup(xhci_t *xhcip)
 	return (DDI_SUCCESS);
 }
 
+/*
+ * Whether the controller sits on PCI (and has configuration space), or on a
+ * platform bus.
+ */
+static boolean_t
+xhci_parent_is_pci(dev_info_t *dip)
+{
+	char *dt;
+	boolean_t pci = B_FALSE;
+
+	if (ddi_prop_lookup_string(DDI_DEV_T_ANY, ddi_get_parent(dip),
+	    DDI_PROP_DONTPASS, "device_type", &dt) == DDI_SUCCESS) {
+		pci = (strcmp(dt, "pci") == 0 || strcmp(dt, "pciex") == 0);
+		ddi_prop_free(dt);
+	}
+
+	return (pci);
+}
+
 static int
 xhci_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 {
@@ -2071,18 +2111,22 @@ xhci_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	xhcip->xhci_regs_runoff = PCI_EINVAL32;
 	xhcip->xhci_regs_dooroff = PCI_EINVAL32;
 
+	xhcip->xhci_pci = xhci_parent_is_pci(dip);
+
 	xhci_fm_init(xhcip);
 	xhcip->xhci_seq |= XHCI_ATTACH_FM;
 
-	if (pci_config_setup(xhcip->xhci_dip, &xhcip->xhci_cfg_handle) !=
-	    DDI_SUCCESS) {
-		goto err;
+	if (xhcip->xhci_pci) {
+		if (pci_config_setup(xhcip->xhci_dip,
+		    &xhcip->xhci_cfg_handle) != DDI_SUCCESS) {
+			goto err;
+		}
+		xhcip->xhci_seq |= XHCI_ATTACH_PCI_CONFIG;
+		xhcip->xhci_vendor_id = pci_config_get16(
+		    xhcip->xhci_cfg_handle, PCI_CONF_VENID);
+		xhcip->xhci_device_id = pci_config_get16(
+		    xhcip->xhci_cfg_handle, PCI_CONF_DEVID);
 	}
-	xhcip->xhci_seq |= XHCI_ATTACH_PCI_CONFIG;
-	xhcip->xhci_vendor_id = pci_config_get16(xhcip->xhci_cfg_handle,
-	    PCI_CONF_VENID);
-	xhcip->xhci_device_id = pci_config_get16(xhcip->xhci_cfg_handle,
-	    PCI_CONF_DEVID);
 
 	if (xhci_regs_map(xhcip) == B_FALSE) {
 		goto err;

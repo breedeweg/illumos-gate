@@ -13,6 +13,7 @@
  * Copyright (c) 2018, Joyent, Inc.
  * Copyright (c) 2019 by Western Digital Corporation
  * Copyright 2024 Oxide Computer Company
+ * Copyright 2026 William Wanders
  */
 
 #ifndef _SYS_USB_XHCI_XHCI_H
@@ -640,6 +641,7 @@ typedef struct xhci {
 	dev_info_t		*xhci_dip;
 	xhci_attach_seq_t	xhci_seq;
 	int			xhci_fm_caps;
+	boolean_t		xhci_pci;	/* else MMIO (platform) */
 	ddi_acc_handle_t	xhci_cfg_handle;
 	uint16_t		xhci_vendor_id;
 	uint16_t		xhci_device_id;

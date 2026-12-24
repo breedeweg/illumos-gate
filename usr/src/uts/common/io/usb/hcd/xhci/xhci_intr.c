@@ -11,6 +11,7 @@
 
 /*
  * Copyright 2016 Joyent, Inc.
+ * Copyright 2026 William Wanders
  */
 
 /*
@@ -185,20 +186,22 @@ xhci_intr(caddr_t arg1, caddr_t arg2)
 	}
 
 	/*
-	 * If we detect some kind of error condition here that's going to result
-	 * in a device reset being dispatched, we purposefully do not clear the
-	 * interrupt and enable it again.
+	 * Clear IMAN.IP before processing the events, and release the event
+	 * handler (ERDP.EHB, written by xhci_event_process()) after, as xHCI
+	 * 1.2 section 4.17.5 has it. In the other order, a controller that sets
+	 * EHB again while IP is still set (as the RK3566's DesignWare USB3 core
+	 * appears to) is left with EHB set and IP clear, and never interrupts
+	 * again. If event processing fails, a reset is dispatched anyway.
 	 */
-	if (xhci_event_process(xhcip) == B_FALSE) {
+	xhci_put32(xhcip, XHCI_R_RUN, XHCI_IMAN(0), iman);
+	if (xhci_check_regs_acc(xhcip) != DDI_FM_OK) {
+		xhci_error(xhcip, "failed to write interrupt register 0: "
+		    "encountered fatal FM error, resetting device");
+		xhci_fm_runtime_reset(xhcip);
 		return (DDI_INTR_CLAIMED);
 	}
 
-	xhci_put32(xhcip, XHCI_R_RUN, XHCI_IMAN(0), iman);
-	if (xhci_check_regs_acc(xhcip) != DDI_FM_OK) {
-		xhci_error(xhcip, "failed to write USB status register: "
-		    "encountered fatal FM error, resetting device");
-		xhci_fm_runtime_reset(xhcip);
-	}
+	(void) xhci_event_process(xhcip);
 
 	return (DDI_INTR_CLAIMED);
 }

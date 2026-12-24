@@ -270,6 +270,7 @@ driver name=usb_ia alias=usb,ia
 driver name=usb_mid alias=usb,device
 driver name=usbprn perms="* 0666 root sys" alias=usbif,class7.1
 driver name=xhci perms="* 0644 root sys" \
+    alias=PNP0D10 \
     alias=pciclass,0c0330 \
     alias=pciexclass,0c0330
 legacy pkg=SUNWusb desc="USBA (USB framework) and USB Device Drivers" \
