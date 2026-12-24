@@ -179,6 +179,8 @@ sda_init_mmc(sda_slot_t *slot)
 {
 	uint32_t	ocr;
 	int		count;
+	int		tries;
+	sda_err_t	rv;
 
 	slot->s_flags &= ~(SLOTF_MMC | SLOTF_MMC_SECTOR);
 	slot->s_mmc_sectors = 0;
@@ -192,21 +194,40 @@ sda_init_mmc(sda_slot_t *slot)
 	}
 
 	/*
-	 * Try sending the CMD1 to query the OCR.
+	 * Try sending the CMD1 to query the OCR.  An eMMC right after power-on
+	 * has been seen to answer with no voltages at all (0), once in a few
+	 * boots: after GO_IDLE, ask again, a few times, before deciding.
 	 */
-	if (sda_init_cmd(slot, CMD_SEND_OCR, 0, R3, &ocr) != 0) {
+	for (tries = 1; ; tries++) {
+		rv = sda_init_cmd(slot, CMD_SEND_OCR, 0, R3, &ocr);
+		if (rv == SDA_EOK && (ocr & slot->s_cur_ocr) != 0) {
+			if (tries > 1) {
+				sda_slot_err(slot, "CMD1 answered on try %d "
+				    "(OCR 0x%x)", tries, ocr);
+			}
+			break;
+		}
+		if (rv == SDA_EOK) {
+			sda_slot_err(slot, "CMD1 answer 0x%x: no voltage in "
+			    "common with the host's 0x%x (try %d)", ocr,
+			    slot->s_cur_ocr, tries);
+		}
+
 		/*
-		 * Card failed to respond to query, not an MMC card?
 		 * We send GO_IDLE to clear any error status on the
 		 * card.
 		 */
 		(void) sda_init_cmd(slot, CMD_GO_IDLE, 0, R0, NULL);
-		return (SDA_EOK);
-	}
 
-	if ((ocr & slot->s_cur_ocr) == 0) {
-		sda_slot_err(slot, "MMC card not compatible with host");
-		return (SDA_ENOTSUP);
+		if (tries == 3) {
+			if (rv != SDA_EOK) {
+				/* Card failed to respond: not an MMC card. */
+				return (SDA_EOK);
+			}
+			sda_slot_err(slot, "MMC card not compatible with host");
+			return (SDA_ENOTSUP);
+		}
+		delay(drv_usectohz(10000));
 	}
 
 	/*
@@ -537,14 +558,14 @@ sda_init_ifcond(sda_slot_t *slot)
 
 	} else if (resp != vchk) {
 		/*
-		 * Not an SD 2.0 answer.  An MMC has no SEND_IF_COND (its CMD8 is
-		 * SEND_EXT_CSD, only in the transfer state), but one left in an
-		 * odd state by the firmware has been seen to answer it (with 0).
-		 * As Linux, go on probing (SDIO, SD, MMC) after a reset; an SD
-		 * card that really can't take the voltage fails its ACMD41.
+		 * Not an SD 2.0 answer.  An MMC has no SEND_IF_COND (its
+		 * CMD8 is SEND_EXT_CSD, only in the transfer state), yet an
+		 * answer of 0 has been seen.  As Linux, go on probing (SDIO,
+		 * SD, MMC) after a reset; an SD card that really can't take
+		 * the voltage fails its ACMD41.
 		 */
-		sda_slot_debug(slot, "SEND_IF_COND answer %x, not %x: not SD 2.0",
-		    resp, vchk);
+		sda_slot_debug(slot, "SEND_IF_COND answer %x, not %x: "
+		    "not SD 2.0", resp, vchk);
 		(void) sda_init_cmd(slot, CMD_GO_IDLE, 0, R0, NULL);
 		slot->s_flags &= ~SLOTF_IFCOND;
 

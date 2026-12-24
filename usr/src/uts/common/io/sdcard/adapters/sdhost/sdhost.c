@@ -1634,10 +1634,30 @@ sdhost_get_response(sdslot_t *ss, sda_cmd_t *cmdp)
 	}
 }
 
+/*
+ * Command status the controller reported that a correct driver shouldn't see:
+ * completion and error together, or status left over from an earlier
+ * command.  Logged (to the system log only), the first few times.
+ */
+uint_t sdhost_cmd_odd_log = 16;
+
+static void
+sdhost_cmd_odd(sdslot_t *ss, sda_cmd_t *cmdp, const char *what,
+    uint16_t intr, uint16_t errs)
+{
+	if (sdhost_cmd_odd_log == 0)
+		return;
+	sdhost_cmd_odd_log--;
+	sda_host_log(ss->ss_host, ss->ss_num, "CMD%d (argument 0x%x): %s "
+	    "(interrupt status 0x%x, error status 0x%x)", cmdp->sc_index,
+	    cmdp->sc_argument, what, intr, errs);
+}
+
 sda_err_t
 sdhost_wait_cmd(sdslot_t *ss, sda_cmd_t *cmdp)
 {
 	int		i;
+	uint16_t	intr;
 	uint16_t	errs;
 	sda_err_t	rv;
 
@@ -1659,7 +1679,18 @@ sdhost_wait_cmd(sdslot_t *ss, sda_cmd_t *cmdp)
 	 */
 
 	for (i = 3000; i > 0; i -= 5) {
-		if (GET16(ss, REG_INT_STAT) & INT_CMD) {
+		/*
+		 * The error status is read after the interrupt status, and
+		 * wins: with Command Complete and a command error both set,
+		 * the response wasn't received (SDHCI 3.00, 2.2.18), and the
+		 * response registers hold nothing of this command.  Taking
+		 * Command Complete alone made such a command succeed with an
+		 * answer of 0, and left its error for the next command.
+		 */
+		intr = GET16(ss, REG_INT_STAT);
+		errs = GET16(ss, REG_ERR_STAT) & ERR_CMD;
+
+		if ((intr & INT_CMD) != 0 && errs == 0) {
 
 			PUT16(ss, REG_INT_STAT, INT_CMD);
 
@@ -1668,7 +1699,12 @@ sdhost_wait_cmd(sdslot_t *ss, sda_cmd_t *cmdp)
 			return (SDA_EOK);
 		}
 
-		if ((errs = (GET16(ss, REG_ERR_STAT) & ERR_CMD)) != 0) {
+		if (errs != 0) {
+			if ((intr & INT_CMD) != 0) {
+				PUT16(ss, REG_INT_STAT, INT_CMD);
+				sdhost_cmd_odd(ss, cmdp,
+				    "completed with an error", intr, errs);
+			}
 			PUT16(ss, REG_ERR_STAT, errs);
 
 			/* command timeout isn't a host failure */
@@ -1851,6 +1887,22 @@ sdhost_cmd(void *arg, sda_cmd_t *cmdp)
 		PUT8(ss, REG_TIMEOUT_CONTROL, ss->ss_tmoutclk);
 		PUT16(ss, REG_BLOCK_COUNT, nblks);
 		PUT16(ss, REG_XFR_MODE, mode);
+	}
+
+	/*
+	 * Nothing of an earlier command may be taken for this one's: clear
+	 * any command status still set (none should be).
+	 */
+	{
+		uint16_t	intr = GET16(ss, REG_INT_STAT) & INT_CMD;
+		uint16_t	errs = GET16(ss, REG_ERR_STAT) & ERR_CMD;
+
+		if (intr != 0 || errs != 0) {
+			sdhost_cmd_odd(ss, cmdp, "status left over before it",
+			    intr, errs);
+			PUT16(ss, REG_ERR_STAT, errs);
+			PUT16(ss, REG_INT_STAT, intr);
+		}
 	}
 
 	PUT32(ss, REG_ARGUMENT, cmdp->sc_argument);
