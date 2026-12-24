@@ -140,6 +140,37 @@ int hat_dbm = 1;
 uint_t can_steal_post_boot = 0;	/* set late in boot to enable stealing */
 
 /*
+ * CPUs whose hardware dirty state can't be trusted, as Linux's
+ * cpu_has_broken_dbm() lists them.  Cortex-A55 erratum 1024718 (all
+ * revisions): an update of the DBM/AP bits without break-before-make might
+ * result in an incorrect update of the dirty state, so the MMU can treat an
+ * entry the HAT has just made read-only as writable again.  Cortex-A510
+ * erratum 2051678 (r0p0-r0p2), and Kryo4xx Silver (an A55, r13p14).
+ */
+boolean_t
+hat_dbm_broken(uint64_t midr)
+{
+	uint_t part = MIDR_PART(midr);
+	uint_t var = bitx64(midr, 23, 20);
+	uint_t rev = MIDR_REVISION(midr);
+
+	switch (MIDR_IMPL(midr)) {
+	case MIDR_IMPL_ARM:
+		if (part == MIDR_PART_ARM_CORTEX_A55)
+			return (B_TRUE);
+		if (part == MIDR_PART_ARM_CORTEX_A510 && var == 0 && rev <= 2)
+			return (B_TRUE);
+		break;
+	case MIDR_IMPL_QUALCOMM:
+		if (part == MIDR_PART_QUALCOMM_KRYO4xx_SILVER && var == 0xd &&
+		    rev == 0xe)
+			return (B_TRUE);
+		break;
+	}
+	return (B_FALSE);
+}
+
+/*
  * management stuff for hat structures
  */
 kmutex_t	hat_list_lock;
@@ -349,8 +380,13 @@ mmu_init(void)
 	 * for instance), and without this every such page was written back,
 	 * or tripped an assertion on a read-only UFS.
 	 */
+	/*
+	 * Not on a CPU with a dirty state erratum (hat_dbm_broken()).  The
+	 * other CPUs take this TCR_EL1; init_cpu_info() stops one that has
+	 * the erratum when the boot CPU doesn't.
+	 */
 	if (hat_dbm != 0 && MMFR1_HAFDBS(read_id_aa64mmfr1()) >=
-	    MMFR1_FEAT_HAFDBS_HAFDBS_DIRTY) {
+	    MMFR1_FEAT_HAFDBS_HAFDBS_DIRTY && !hat_dbm_broken(read_midr())) {
 		write_tcr(read_tcr() | TCR_HD);
 		isb();
 	} else {

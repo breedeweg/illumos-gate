@@ -178,6 +178,9 @@ extern void hat_mempte_release(caddr_t addr, hat_mempte_t);
  * (due to curthread) can change after any call into kmem/vmem.
  */
 extern uint_t can_steal_post_boot;
+
+extern int hat_dbm;
+extern boolean_t hat_dbm_broken(uint64_t);
 extern uint_t use_boot_reserve;
 #define	USE_HAT_RESERVES()					\
 	(use_boot_reserve || curthread->t_hatdepth > 1 ||	\

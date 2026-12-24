@@ -52,6 +52,7 @@
 #include <sys/var.h>
 #include <sys/vtrace.h>
 #include <vm/hat.h>
+#include <vm/hat_aarch64.h>
 #include <vm/as.h>
 #include <vm/seg_kmem.h>
 #include <vm/seg_kp.h>
@@ -257,6 +258,18 @@ init_cpu_info(struct cpu *cp)
 
 	cp->cpu_m.mcpu_midr = read_midr();
 	cp->cpu_m.mcpu_revidr = read_revidr();
+
+	/*
+	 * The boot CPU decided in mmu_init() whether the MMU manages the
+	 * dirty state, and this CPU took its TCR_EL1.  A CPU with an erratum
+	 * there (hat_dbm_broken()) next to one without can't share that: its
+	 * writes could go through entries the HAT has made read-only.
+	 */
+	if (hat_dbm != 0 && hat_dbm_broken(cp->cpu_m.mcpu_midr)) {
+		panic("cpu%d (midr 0x%lx) can't use the hardware dirty state "
+		    "the boot CPU turned on: boot with kmdb -d and set "
+		    "hat_dbm to 0", cp->cpu_id, cp->cpu_m.mcpu_midr);
+	}
 
 	/*
 	 * Set maximum supported CPU clock frequency when supported by the
