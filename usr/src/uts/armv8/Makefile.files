@@ -229,6 +229,8 @@ ACPINEX_OBJS +=			\
 
 ACPIPWRBTN_OBJS +=	acpipwrbtn.o
 
+ACPITZ_OBJS +=	acpitz.o
+
 ASSYM_DEPS +=			\
 	aarch64_subr.o		\
 	copy.o			\

@@ -46,6 +46,7 @@ dir  path=platform/armv8/kernel/drv/$(ARCH)
 file path=platform/armv8/kernel/drv/$(ARCH)/acpiged
 file path=platform/armv8/kernel/drv/$(ARCH)/acpinex
 file path=platform/armv8/kernel/drv/$(ARCH)/acpipwrbtn
+file path=platform/armv8/kernel/drv/$(ARCH)/acpitz
 file path=platform/armv8/kernel/drv/$(ARCH)/arm_gtmr
 file path=platform/armv8/kernel/drv/$(ARCH)/cpudrv
 file path=platform/armv8/kernel/drv/$(ARCH)/cpunex
@@ -61,6 +62,7 @@ file path=platform/armv8/kernel/drv/$(ARCH)/rootnex
 file path=platform/armv8/kernel/drv/$(ARCH)/simple-bus
 file path=platform/armv8/kernel/drv/acpiged.conf
 file path=platform/armv8/kernel/drv/acpipwrbtn.conf
+file path=platform/armv8/kernel/drv/acpitz.conf
 file path=platform/armv8/kernel/drv/cpudrv.conf
 file path=platform/armv8/kernel/drv/efi.conf
 file path=platform/armv8/kernel/drv/ns16550a.conf
@@ -88,6 +90,7 @@ file path=usr/share/man/man4d/simple-bus.4d
 driver name=acpiged alias=ACPI0013
 driver name=acpinex alias=acpivirtnex
 driver name=acpipwrbtn alias=PNP0C0C
+driver name=acpitz
 driver name=arm_gtmr alias=arm,armv8-timer
 driver name=cpudrv \
     alias=ACPI0007 \
