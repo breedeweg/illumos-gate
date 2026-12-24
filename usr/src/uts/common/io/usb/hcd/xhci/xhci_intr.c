@@ -96,6 +96,15 @@ xhci_ddi_intr_enable(xhci_t *xhcip)
 }
 
 /*
+ * Interrupt moderation interval for interrupter 0, in 250 ns units (IMODI;
+ * the default 0x3F8 is about 254 us). It is the shortest time between two
+ * interrupts; as USBA keeps one bulk transfer per pipe in the controller, it
+ * also bounds the transfer rate of a pipe (one transfer per interval), which
+ * is what limits a CDC-ECM link (a frame per transfer). Linux uses 40 us.
+ */
+uint_t xhci_imod = XHCI_IMOD_DEFAULT;
+
+/*
  * Configure the device for interrupts. We need to take care of three things.
  * Enabling interupt zero, setting interrupt zero's interrupt moderation, and
  * then enabling interrupts themselves globally.
@@ -109,7 +118,7 @@ xhci_intr_conf(xhci_t *xhcip)
 	reg |= XHCI_IMAN_INTR_ENA;
 	xhci_put32(xhcip, XHCI_R_RUN, XHCI_IMAN(0), reg);
 
-	xhci_put32(xhcip, XHCI_R_RUN, XHCI_IMOD(0), XHCI_IMOD_DEFAULT);
+	xhci_put32(xhcip, XHCI_R_RUN, XHCI_IMOD(0), xhci_imod & 0xffff);
 
 	reg = xhci_get32(xhcip, XHCI_R_OPER, XHCI_USBCMD);
 	reg |= XHCI_CMD_INTE;
