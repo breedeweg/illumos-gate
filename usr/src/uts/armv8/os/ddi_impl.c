@@ -31,6 +31,7 @@
  * Copyright 2017 Hayashi Naoyuki
  * Copyright 2018 Joyent, Inc.
  * Copyright 2026 Michael van der Westhuizen
+ * Copyright 2026 William Wanders
  */
 
 #include <sys/types.h>
@@ -65,6 +66,7 @@
 #include <vm/hat_aarch64.h>
 #include <sys/obpdefs.h>
 #include <sys/framebuffer.h>
+#include <sys/controlregs.h>
 
 size_t dma_max_copybuf_size = 0x101000;		/* 1M + 4K */
 uint64_t ramdisk_start, ramdisk_end;
@@ -3202,6 +3204,8 @@ kmem_io_index_next(int curindex)
 int
 kmem_override_cache_attrs(caddr_t kva, size_t size, uint_t order)
 {
+	size_t line = CTR_DMINLINE_SIZE(read_ctr_el0());
+	uintptr_t v;
 	uint_t hat_flags;
 	caddr_t kva_end;
 	uint_t hat_attr;
@@ -3221,8 +3225,24 @@ kmem_override_cache_attrs(caddr_t kva, size_t size, uint_t order)
 
 	while (kva < kva_end) {
 		pfn = hat_getpfnum(kas.a_hat, kva);
+		/*
+		 * Write back and drop the page's lines before its caching
+		 * changes, and again after: the page is also mapped cacheable
+		 * elsewhere (segkpm), and a dirty line written back later, or
+		 * a stale one read, would undo what a non-coherent device (the
+		 * reason to map memory uncached) wrote meanwhile. Cache
+		 * maintenance by VA works whatever the VA's memory type.
+		 */
+		for (v = (uintptr_t)kva; v < (uintptr_t)kva + PAGESIZE;
+		    v += line)
+			flush_data_cache(v);
+		dsb(sy);
 		hat_unload(kas.a_hat, kva, PAGESIZE, HAT_UNLOAD_UNLOCK);
 		hat_devload(kas.a_hat, kva, PAGESIZE, pfn, hat_attr, hat_flags);
+		for (v = (uintptr_t)kva; v < (uintptr_t)kva + PAGESIZE;
+		    v += line)
+			flush_data_cache(v);
+		dsb(sy);
 		kva += MMU_PAGESIZE;
 	}
 
