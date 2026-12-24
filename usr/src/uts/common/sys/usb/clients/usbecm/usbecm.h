@@ -20,6 +20,7 @@
  */
 /*
  * Copyright 2010 Sun Microsystems, Inc.  All rights reserved.
+ * Copyright 2026 William Wanders
  * Use is subject to license terms.
  */
 
@@ -119,6 +120,8 @@ struct usbecm_state {
 	int			ecm_bulkout_state;
 	usb_pipe_handle_t	ecm_bulkin_ph;
 	int			ecm_bulkin_state;
+	int			ecm_rx_cnt;	/* bulk in requests out */
+	size_t			ecm_rx_req_sz;	/* length of each one */
 	usb_pipe_handle_t	ecm_intr_ph;
 	int			ecm_intr_state;
 	struct usbecm_statistics	ecm_stat;

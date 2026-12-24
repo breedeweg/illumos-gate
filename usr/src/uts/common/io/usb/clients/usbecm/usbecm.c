@@ -21,6 +21,7 @@
 
 /*
  * Copyright 2010 Sun Microsystems, Inc.  All rights reserved.
+ * Copyright 2026 William Wanders
  * Use is subject to license terms.
  */
 
@@ -136,6 +137,12 @@ static uint_t   usbecm_instance_debug = (uint_t)-1;
  * we set a upper limit for the transfer queue length.
  */
 static	int	usbecm_tx_max = 32;
+/*
+ * Bulk in requests kept outstanding. ECM sends one frame per transfer, ended
+ * by a short packet; with a single request (of one packet) the link ran at the
+ * rate of request completions, a few MB/s.
+ */
+static	int	usbecm_rx_max = 8;
 
 #define	SUN_SP_VENDOR_ID	0x0430
 #define	SUN_SP_PRODUCT_ID	0xa4a2
@@ -1037,7 +1044,7 @@ usbecm_bulkin_cb(usb_pipe_handle_t pipe, usb_bulk_req_t *req)
 	usbecm_state_t	*ecmp = (usbecm_state_t *)req->bulk_client_private;
 	mblk_t		*data, *mp;
 	int		data_len;
-	int		max_pkt_size = ecmp->ecm_bulkin_sz;
+	int		req_len = ecmp->ecm_rx_req_sz;
 
 	data = req->bulk_data;
 	data_len = (data) ? MBLKL(data) : 0;
@@ -1045,6 +1052,8 @@ usbecm_bulkin_cb(usb_pipe_handle_t pipe, usb_bulk_req_t *req)
 	ASSERT(data->b_cont == NULL);
 
 	mutex_enter(&ecmp->ecm_mutex);
+	ASSERT(ecmp->ecm_rx_cnt > 0);
+	ecmp->ecm_rx_cnt--;
 
 	USB_DPRINTF_L4(PRINT_MASK_CB, ecmp->ecm_lh,
 	    "usbecm_bulkin_cb: state=%d, len=%d", ecmp->ecm_bulkin_state,
@@ -1084,10 +1093,11 @@ usbecm_bulkin_cb(usb_pipe_handle_t pipe, usb_bulk_req_t *req)
 
 		/*
 		 * ECM V1.2, section 3.3.1, a short(including zero length)
-		 * packet signifies end of frame. We can submit this frame
-		 * to upper layer now.
+		 * packet signifies end of frame. It also ends the transfer,
+		 * so a transfer shorter than the request ends a frame. We can
+		 * submit this frame to upper layer now.
 		 */
-		if ((data_len < max_pkt_size) &&
+		if ((data_len < req_len) &&
 		    (msgsize(ecmp->ecm_rcv_queue) > 0)) {
 			mp = msgpullup(ecmp->ecm_rcv_queue, -1);
 			freemsg(ecmp->ecm_rcv_queue);
@@ -1139,7 +1149,8 @@ usbecm_bulkin_cb(usb_pipe_handle_t pipe, usb_bulk_req_t *req)
 			    "usbecm_bulkin_cb: restart rx fail "
 			    "ecmp_state = %d", ecmp->ecm_bulkin_state);
 		}
-	} else if (ecmp->ecm_bulkin_state == USBECM_PIPE_BUSY) {
+	} else if (ecmp->ecm_bulkin_state == USBECM_PIPE_BUSY &&
+	    ecmp->ecm_rx_cnt == 0) {
 		ecmp->ecm_bulkin_state = USBECM_PIPE_IDLE;
 	}
 	mutex_exit(&ecmp->ecm_mutex);
@@ -1147,13 +1158,14 @@ usbecm_bulkin_cb(usb_pipe_handle_t pipe, usb_bulk_req_t *req)
 
 /*
  * usbsecm_rx_start:
- *	start data receipt
+ *	start data receipt: top up the outstanding bulk in requests to
+ *	usbecm_rx_max. Fails only if none is outstanding afterwards.
  */
 static int
 usbecm_rx_start(usbecm_state_t *ecmp)
 {
 	usb_bulk_req_t	*br;
-	int		rval = USB_FAILURE;
+	int		rval = USB_SUCCESS;
 	int		data_len;
 
 	ASSERT(mutex_owned(&ecmp->ecm_mutex));
@@ -1162,33 +1174,57 @@ usbecm_rx_start(usbecm_state_t *ecmp)
 	    int, ecmp->ecm_bulkin_sz);
 
 	ecmp->ecm_bulkin_state = USBECM_PIPE_BUSY;
-	data_len = ecmp->ecm_bulkin_sz;
 
-	mutex_exit(&ecmp->ecm_mutex);
-	br = usb_alloc_bulk_req(ecmp->ecm_dip, data_len, USB_FLAGS_SLEEP);
-	if (br == NULL) {
-		USB_DPRINTF_L2(PRINT_MASK_CB, ecmp->ecm_lh,
-		    "usbsecm_rx_start: allocate bulk request failed");
-
-		mutex_enter(&ecmp->ecm_mutex);
-
-		return (USB_FAILURE);
+	/*
+	 * Each request takes a whole frame (a VLAN-tagged one, rounded up to
+	 * whole packets), so that a frame is normally one transfer; longer
+	 * frames are still put together from several.
+	 */
+	if (ecmp->ecm_rx_req_sz == 0) {
+		ecmp->ecm_rx_req_sz = P2ROUNDUP(ETHERMAX + 4,
+		    MAX(ecmp->ecm_bulkin_sz, 1));
 	}
-	/* initialize bulk in request. */
-	br->bulk_len = data_len;
-	br->bulk_timeout = 0;
-	br->bulk_cb = usbecm_bulkin_cb;
-	br->bulk_exc_cb = usbecm_bulkin_cb;
-	br->bulk_client_private = (usb_opaque_t)ecmp;
-	br->bulk_attributes = USB_ATTRS_AUTOCLEARING
-	    | USB_ATTRS_SHORT_XFER_OK;
+	data_len = ecmp->ecm_rx_req_sz;
 
-	rval = usb_pipe_bulk_xfer(ecmp->ecm_bulkin_ph, br, 0);
-	mutex_enter(&ecmp->ecm_mutex);
-	if (rval != USB_SUCCESS) {
-		USB_DPRINTF_L2(PRINT_MASK_CB, ecmp->ecm_lh,
-		    "usbsecm_rx_start: bulk transfer failed %d", rval);
-		usb_free_bulk_req(br);
+	while (ecmp->ecm_rx_cnt < MAX(usbecm_rx_max, 1) &&
+	    ecmp->ecm_bulkin_state == USBECM_PIPE_BUSY &&
+	    ecmp->ecm_dev_state == USB_DEV_ONLINE) {
+		ecmp->ecm_rx_cnt++;
+		mutex_exit(&ecmp->ecm_mutex);
+		br = usb_alloc_bulk_req(ecmp->ecm_dip, data_len,
+		    USB_FLAGS_SLEEP);
+		if (br == NULL) {
+			USB_DPRINTF_L2(PRINT_MASK_CB, ecmp->ecm_lh,
+			    "usbsecm_rx_start: allocate bulk request failed");
+
+			mutex_enter(&ecmp->ecm_mutex);
+			ecmp->ecm_rx_cnt--;
+			rval = USB_FAILURE;
+			break;
+		}
+		/* initialize bulk in request. */
+		br->bulk_len = data_len;
+		br->bulk_timeout = 0;
+		br->bulk_cb = usbecm_bulkin_cb;
+		br->bulk_exc_cb = usbecm_bulkin_cb;
+		br->bulk_client_private = (usb_opaque_t)ecmp;
+		br->bulk_attributes = USB_ATTRS_AUTOCLEARING
+		    | USB_ATTRS_SHORT_XFER_OK;
+
+		rval = usb_pipe_bulk_xfer(ecmp->ecm_bulkin_ph, br, 0);
+		mutex_enter(&ecmp->ecm_mutex);
+		if (rval != USB_SUCCESS) {
+			USB_DPRINTF_L2(PRINT_MASK_CB, ecmp->ecm_lh,
+			    "usbsecm_rx_start: bulk transfer failed %d", rval);
+			usb_free_bulk_req(br);
+			ecmp->ecm_rx_cnt--;
+			break;
+		}
+	}
+
+	if (ecmp->ecm_rx_cnt > 0) {
+		rval = USB_SUCCESS;
+	} else if (ecmp->ecm_bulkin_state == USBECM_PIPE_BUSY) {
 		ecmp->ecm_bulkin_state = USBECM_PIPE_IDLE;
 	}
 
@@ -3035,6 +3071,8 @@ usbecm_open_pipes(usbecm_state_t *ecmp)
 	/* initialize the pipe related data */
 	mutex_enter(&ecmp->ecm_mutex);
 	ecmp->ecm_bulkin_sz = in_data->ep_descr.wMaxPacketSize;
+	ecmp->ecm_rx_req_sz = 0;	/* from ecm_bulkin_sz, in rx_start */
+	ecmp->ecm_rx_cnt = 0;
 	ecmp->ecm_bulkin_state = USBECM_PIPE_IDLE;
 	ecmp->ecm_bulkout_state = USBECM_PIPE_IDLE;
 	if (ecmp->ecm_intr_ph != NULL) {
@@ -3111,6 +3149,8 @@ usbecm_close_pipes(usbecm_state_t *ecmp)
 	mutex_enter(&ecmp->ecm_mutex);
 	/* Reset the status of pipes to closed */
 	ecmp->ecm_bulkin_state = USBECM_PIPE_CLOSED;
+	/* closing the pipe completed (flushed) the outstanding requests */
+	ecmp->ecm_rx_cnt = 0;
 	ecmp->ecm_bulkin_ph = NULL;
 	ecmp->ecm_bulkout_state = USBECM_PIPE_CLOSED;
 	ecmp->ecm_bulkout_ph = NULL;
