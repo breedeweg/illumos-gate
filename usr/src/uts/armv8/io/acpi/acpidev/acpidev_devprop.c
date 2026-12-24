@@ -688,3 +688,79 @@ acpidev_devprop_process(acpidev_walk_info_t *infop)
 
 	return (rc);
 }
+
+/*
+ * Copy the "compatible" strings of a device's _DSD Device Properties (a
+ * string, or a package of strings) into compat, at most max of them, each
+ * ddi_strdup()ed for the caller to strfree().  A PRP0001 device has no
+ * identity but these.  Returns how many were copied; 0 if there is no _DSD
+ * or no "compatible" in it.  Usable in any pass: it touches no devinfo node.
+ */
+uint_t
+acpidev_devprop_compatible(ACPI_HANDLE hdl, char **compat, uint_t max)
+{
+	ACPI_BUFFER buf;
+	ACPI_OBJECT *dsd;
+	uint_t i, j, k, n = 0;
+
+	buf.Length = ACPI_ALLOCATE_BUFFER;
+	buf.Pointer = NULL;
+	if (ACPI_FAILURE(AcpiEvaluateObjectTyped(hdl, METHOD_NAME__DSD, NULL,
+	    &buf, ACPI_TYPE_PACKAGE))) {
+		return (0);
+	}
+	dsd = buf.Pointer;
+
+	for (i = 0; i + 1 < dsd->Package.Count && n == 0; i += 2) {
+		const ACPI_OBJECT *guid = &dsd->Package.Elements[i];
+		const ACPI_OBJECT *props = &dsd->Package.Elements[i + 1];
+
+		if (guid->Type != ACPI_TYPE_BUFFER ||
+		    guid->Buffer.Length != sizeof (devprops_uuid) ||
+		    memcmp(guid->Buffer.Pointer, &devprops_uuid,
+		    sizeof (devprops_uuid)) != 0 ||
+		    props->Type != ACPI_TYPE_PACKAGE) {
+			continue;
+		}
+
+		for (j = 0; j < props->Package.Count; j++) {
+			const ACPI_OBJECT *pkg = &props->Package.Elements[j];
+			const ACPI_OBJECT *name, *val;
+
+			if (pkg->Type != ACPI_TYPE_PACKAGE ||
+			    pkg->Package.Count != 2) {
+				continue;
+			}
+			name = &pkg->Package.Elements[0];
+			val = &pkg->Package.Elements[1];
+			if (name->Type != ACPI_TYPE_STRING ||
+			    strcmp(name->String.Pointer, OBP_COMPATIBLE) != 0) {
+				continue;
+			}
+
+			if (val->Type == ACPI_TYPE_STRING) {
+				if (max > 0) {
+					compat[n++] =
+					    ddi_strdup(val->String.Pointer,
+					    KM_SLEEP);
+				}
+			} else if (val->Type == ACPI_TYPE_PACKAGE) {
+				for (k = 0; k < val->Package.Count &&
+				    n < max; k++) {
+					const ACPI_OBJECT *e =
+					    &val->Package.Elements[k];
+
+					if (e->Type != ACPI_TYPE_STRING)
+						continue;
+					compat[n++] =
+					    ddi_strdup(e->String.Pointer,
+					    KM_SLEEP);
+				}
+			}
+			break;
+		}
+	}
+
+	AcpiOsFree(buf.Pointer);
+	return (n);
+}

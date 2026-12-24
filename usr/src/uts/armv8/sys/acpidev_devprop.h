@@ -22,6 +22,7 @@
 extern "C" {
 #endif
 
+uint_t acpidev_devprop_compatible(ACPI_HANDLE, char **, uint_t);
 ACPI_STATUS acpidev_devprop_process(acpidev_walk_info_t *infop);
 
 #ifdef __cplusplus
