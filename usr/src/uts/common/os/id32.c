@@ -22,6 +22,7 @@
 /*
  * Copyright 2004 Sun Microsystems, Inc.  All rights reserved.
  * Use is subject to license terms.
+ * Copyright 2026 William Wanders
  */
 
 #include <sys/vmem.h>
@@ -48,9 +49,23 @@ extern char *heap_core_base;
 #define	ID32_DECODE(x)	(P2ALIGN((x), (uintptr_t)ID32_ALIGN) + \
 	(uintptr_t)heap_core_base)
 #define	ID32_VALID(x)	(ID32_ENCODE(ID32_DECODE(x)) == (x))
+#elif defined(_LP64) && !defined(__sparc)
+/*
+ * Other 64-bit kernels (aarch64) have no heap below 4 GB, and heap32_arena is
+ * the whole kernel heap, which can be bigger than 4 GB. Here the entries come
+ * from a range of kernel VA set aside for them, and the 32 bit id is the
+ * offset of the entry in that range, as on amd64.
+ */
+#define	ID32_SPAN	(256UL * 1024 * 1024)
+static uintptr_t id32_base;
+#define	ID32_ENCODE(x)	(((x) - id32_base) | \
+	((((x) - id32_base) % ID32_MOD)) + 1)
+#define	ID32_DECODE(x)	(P2ALIGN((x), (uintptr_t)ID32_ALIGN) + id32_base)
+#define	ID32_VALID(x)	(ID32_ENCODE(ID32_DECODE(x)) == (x))
 #else	/* __amd64 */
 /*
- * All other architectures use the 32 bit pointer value for the 32 bit id.
+ * All other architectures (32-bit ones, and sparcv9, whose heap32_arena is
+ * below 4 GB) use the 32 bit pointer value for the 32 bit id.
  */
 #define	ID32_ENCODE(x)	(((x) | ((x) % ID32_MOD)) + 1)
 #define	ID32_DECODE(x)	P2ALIGN((x), ID32_ALIGN)
@@ -60,8 +75,19 @@ extern char *heap_core_base;
 void
 id32_init(void)
 {
+#if defined(_LP64) && !defined(__amd64) && !defined(__sparc)
+	vmem_t *id32_va;
+
+	/* Unmapped VA; segkmem_alloc() maps pages into it as needed. */
+	id32_base = (uintptr_t)vmem_alloc(heap_arena, ID32_SPAN, VM_SLEEP);
+	id32_va = vmem_create("id32_va", (void *)id32_base, ID32_SPAN,
+	    PAGESIZE, NULL, NULL, NULL, 0, VM_SLEEP);
+	id32_arena = vmem_create("id32", NULL, 0, PAGESIZE,
+	    segkmem_alloc, segkmem_free, id32_va, 0, VM_SLEEP);
+#else
 	id32_arena = vmem_create("id32", NULL, 0, PAGESIZE,
 	    segkmem_alloc, segkmem_free, heap32_arena, 0, VM_SLEEP);
+#endif
 
 	id32_cache = kmem_cache_create("id32_cache", ID32_ALIGN, ID32_ALIGN,
 	    NULL, NULL, NULL, NULL, id32_arena, 0);
