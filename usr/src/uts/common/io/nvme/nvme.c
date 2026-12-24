@@ -17,6 +17,7 @@
  * Copyright 2026 Oxide Computer Company.
  * Copyright 2022 OmniOS Community Edition (OmniOSce) Association.
  * Copyright 2022 Tintri by DDN, Inc. All rights reserved.
+ * Copyright 2026 William Wanders
  */
 
 /*
@@ -1566,6 +1567,13 @@ nvme_zalloc_dma(nvme_t *nvme, size_t len, uint_t flags,
 	}
 
 	bzero(dma->nd_memp, dma->nd_len);
+	/*
+	 * The buffer was bound (and so synced) before it was zeroed. Where the
+	 * controller doesn't snoop the CPU caches (an ACPI _CCA 0 root
+	 * complex) the zeroes may still be dirty in the cache, and a later
+	 * write-back would overwrite what the controller wrote.
+	 */
+	(void) ddi_dma_sync(dma->nd_dmah, 0, 0, DDI_DMA_SYNC_FORDEV);
 
 	*ret = dma;
 	return (DDI_SUCCESS);
@@ -3395,6 +3403,7 @@ nvme_get_logpage(nvme_t *nvme, boolean_t user, nvme_ioctl_get_logpage_t *log,
 	}
 
 	*buf = kmem_alloc(log->nigl_len, KM_SLEEP);
+	(void) ddi_dma_sync(cmd->nc_dma->nd_dmah, 0, 0, DDI_DMA_SYNC_FORKERNEL);
 	bcopy(cmd->nc_dma->nd_memp, *buf, log->nigl_len);
 
 	ret = B_TRUE;
@@ -3520,6 +3529,7 @@ nvme_identify(nvme_t *nvme, boolean_t dontpanic, nvme_ioctl_identify_t *ioc,
 	}
 
 	*buf = kmem_alloc(NVME_IDENTIFY_BUFSIZE, KM_SLEEP);
+	(void) ddi_dma_sync(cmd->nc_dma->nd_dmah, 0, 0, DDI_DMA_SYNC_FORKERNEL);
 	bcopy(cmd->nc_dma->nd_memp, *buf, NVME_IDENTIFY_BUFSIZE);
 	ret = B_TRUE;
 
@@ -6879,6 +6889,8 @@ nvme_ioc_cmd(nvme_t *nvme, nvme_ioctl_common_t *ioc, nvme_ioc_cmd_args_t *args)
 			    0, 0);
 			goto free_cmd;
 		}
+		(void) ddi_dma_sync(cmd->nc_dma->nd_dmah, 0, 0,
+		    DDI_DMA_SYNC_FORDEV);
 	}
 
 	nvme_admin_cmd(cmd, args->ica_timeout);
@@ -6890,6 +6902,9 @@ nvme_ioc_cmd(nvme_t *nvme, nvme_ioctl_common_t *ioc, nvme_ioc_cmd_args_t *args)
 
 	args->ica_cdw0 = cmd->nc_cqe.cqe_dw0;
 
+	if ((args->ica_dma_flags & DDI_DMA_READ) != 0)
+		(void) ddi_dma_sync(cmd->nc_dma->nd_dmah, 0, 0,
+		    DDI_DMA_SYNC_FORKERNEL);
 	if ((args->ica_dma_flags & DDI_DMA_READ) != 0 &&
 	    ddi_copyout(cmd->nc_dma->nd_memp, args->ica_data,
 	    args->ica_data_len, args->ica_copy_flags) != 0) {
