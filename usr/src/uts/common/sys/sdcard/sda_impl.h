@@ -85,6 +85,7 @@ struct sda_slot {
 #define	SLOTF_SDMEM		0x0040
 #define	SLOTF_SDIO		0x0080
 #define	SLOTF_SDHC		0x0100
+#define	SLOTF_MMC_SECTOR	0x0200	/* MMC: sector addressed (> 2 GB) */
 #define	SLOTF_MEMORY		(SLOTF_MMC | SLOTF_SDMEM)
 #define	SLOTF_SD		(SLOTF_SDMEM | SLOTF_SDIO)
 
@@ -92,6 +93,7 @@ struct sda_slot {
 #define	SLOT_CAP_NOPIO		0x0002
 #define	SLOT_CAP_HISPEED	0x0004
 #define	SLOT_CAP_4BITS		0x0008
+#define	SLOT_CAP_8BITS		0x0010
 
 	list_t		s_cmdlist;
 	list_t		s_abortlist;
@@ -133,6 +135,8 @@ struct sda_slot {
 	uint32_t	s_rcsd[4];	/* raw csd */
 	uint32_t	s_rcid[4];	/* raw cid */
 	uint32_t	s_nblks;	/* total blocks on device */
+	uint32_t	s_mmc_sectors;	/* MMC: EXT_CSD SEC_COUNT */
+	uint32_t	s_maxxfer;	/* largest transfer (bytes) */
 	uint16_t	s_blksz;	/* device block size (typ. 512) */
 	uint16_t	s_bshift;	/* block address shift factor */
 	uint32_t	s_speed;	/* max memory clock in hz */
@@ -260,6 +264,7 @@ void sda_slot_fault(sda_slot_t *, sda_fault_t);
 void sda_slot_err(sda_slot_t *, const char *, ...);
 /*PRINTFLIKE2*/
 void sda_slot_log(sda_slot_t *, const char *, ...);
+void sda_slot_vprintf(sda_slot_t *, int, const char *, va_list);
 
 #ifdef	DEBUG
 #define	sda_slot_debug(...)	sda_slot_log(__VA_ARGS__)

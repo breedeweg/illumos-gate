@@ -49,7 +49,6 @@ static void sda_slot_handle_fault(sda_slot_t *, sda_fault_t);
 static void sda_slot_abort(sda_slot_t *, sda_err_t);
 static void sda_slot_halt(sda_slot_t *);
 static void sda_slot_thread(void *);
-static void sda_slot_vprintf(sda_slot_t *, int, const char *, va_list);
 
 /*
  * Static Variables.
@@ -558,6 +557,15 @@ sda_slot_attach(sda_slot_t *slot)
 	if ((sda_getprop(slot, SDA_PROP_CAP_HISPEED, &cap) == 0) &&
 	    (cap != 0)) {
 		slot->s_caps |= SLOT_CAP_HISPEED;
+	}
+	if ((sda_getprop(slot, SDA_PROP_CAP_8BITS, &cap) == 0) && (cap != 0)) {
+		slot->s_caps |= SLOT_CAP_8BITS;
+	}
+	/* 64 KB unless the host takes more (a block count is 16 bits) */
+	slot->s_maxxfer = 65536;
+	if ((sda_getprop(slot, SDA_PROP_MAXXFER, &cap) == 0) &&
+	    (cap > slot->s_maxxfer)) {
+		slot->s_maxxfer = min(cap, 65535U * 512);
 	}
 
 	/* make sure that the host is started up */

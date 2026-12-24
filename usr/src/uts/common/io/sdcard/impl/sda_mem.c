@@ -189,7 +189,7 @@ sda_mem_bd_driveinfo(void *arg, bd_drive_t *drive)
 	sda_slot_t	*slot = arg;
 
 	drive->d_qsize = 4;	/* we queue up internally, 4 is enough */
-	drive->d_maxxfer = 65536;
+	drive->d_maxxfer = slot->s_maxxfer;
 	drive->d_removable = B_TRUE;
 	drive->d_hotpluggable = B_FALSE;
 	drive->d_target = slot->s_slot_num;
@@ -299,7 +299,8 @@ sda_mem_parse_cid_csd(sda_slot_t *slot)
 		slot->s_month = sda_mem_getbits(rcid, 11, 4);
 
 	} else if (slot->s_flags & SLOTF_MMC) {
-		if ((csdver < 1) || (csdver > 2)) {
+		/* 3: the version is in EXT_CSD (MMC 4.1 and later) */
+		if ((csdver < 1) || (csdver > 3)) {
 			sda_slot_err(slot, "Unknown MMC CSD version (%d)",
 			    csdver);
 			return (DDI_FAILURE);
@@ -359,6 +360,20 @@ sda_mem_parse_cid_csd(sda_slot_t *slot)
 	rblen = max(rblen, 512);	/* paranoia */
 	slot->s_nblks = (csize + 1) * cmult * (rblen / 512);
 	slot->s_bshift = bshift;
+
+	/*
+	 * An MMC over 2 GB is sector addressed; its size is EXT_CSD's
+	 * SEC_COUNT (the CSD's C_SIZE is 0xFFF), read by sda_init_mmc_ext().
+	 */
+	if ((slot->s_flags & SLOTF_MMC_SECTOR) != 0) {
+		if (slot->s_mmc_sectors == 0) {
+			sda_slot_err(slot, "Sector addressed MMC without a "
+			    "sector count");
+			return (DDI_FAILURE);
+		}
+		slot->s_nblks = slot->s_mmc_sectors;
+		slot->s_bshift = 0;
+	}
 	slot->s_blksz = 512;
 
 	slot->s_r2w = (1 << sda_mem_getbits(rcsd, 28, 3));

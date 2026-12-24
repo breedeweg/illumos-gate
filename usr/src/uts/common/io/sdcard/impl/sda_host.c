@@ -166,11 +166,8 @@ sda_host_log(sda_host_t *h, int snum, const char *fmt, ...)
 {
 	va_list	ap;
 
+	/* a va_list, so the v-form: sda_slot_log() takes "..." */
 	va_start(ap, fmt);
-	if (h != NULL) {
-		sda_slot_log(&h->h_slots[snum], fmt, ap);
-	} else {
-		sda_slot_log(NULL, fmt, ap);
-	}
+	sda_slot_vprintf(h != NULL ? &h->h_slots[snum] : NULL, CE_CONT, fmt, ap);
 	va_end(ap);
 }

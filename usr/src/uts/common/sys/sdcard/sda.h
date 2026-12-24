@@ -147,7 +147,9 @@ typedef enum {
 	R1_CARD_ECC_FAILED | R1_CC_ERROR | R1_CSD_OVERWRITE | \
 	R1_WP_ERASE_SKIP)
 
-#define	R1_STATE(x)	(((x) & 0xf) >> 9)
+#define	R1_STATE(x)	(((x) >> 9) & 0xf)
+#define	R1_SWITCH_ERROR		(1U << 7)	/* MMC */
+#define	R1_STATE_TRAN		4
 
 /*
  * R5 status bits.
@@ -259,7 +261,8 @@ typedef enum {
 	SDA_PROP_CAP_HISPEED =	9,	/* R: fast bus rates (> 25MHz) */
 	SDA_PROP_CAP_INTR =	10,	/* R: SDIO interrupt support */
 	SDA_PROP_CAP_NOPIO =	11,	/* R: Never needs bp_mapin */
-	SDA_PROP_HISPEED =	12	/* W: high speed (>25MHz) */
+	SDA_PROP_HISPEED =	12,	/* W: high speed (>25MHz) */
+	SDA_PROP_MAXXFER =	13	/* R: largest transfer, bytes */
 } sda_prop_t;
 
 typedef enum {

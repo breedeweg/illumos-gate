@@ -53,6 +53,7 @@ static sda_err_t sda_init_highspeed(sda_slot_t *);
 static sda_err_t sda_init_switch(sda_slot_t *, uint8_t, uint8_t, uint8_t,
     uint8_t *);
 static void sda_init_clock(sda_slot_t *, uint32_t);
+static sda_err_t sda_init_mmc_ext(sda_slot_t *);
 
 /*
  * Implementation.
@@ -179,7 +180,8 @@ sda_init_mmc(sda_slot_t *slot)
 	uint32_t	ocr;
 	int		count;
 
-	slot->s_flags &= ~SLOTF_MMC;
+	slot->s_flags &= ~(SLOTF_MMC | SLOTF_MMC_SECTOR);
+	slot->s_mmc_sectors = 0;
 
 	/*
 	 * If the card has already been identified as an SD card, then
@@ -207,7 +209,12 @@ sda_init_mmc(sda_slot_t *slot)
 		return (SDA_ENOTSUP);
 	}
 
-	/* make sure card is powered up */
+	/*
+	 * Make sure card is powered up.  Offer sector addressing (OCR bit
+	 * 30, as SD's CCS): an MMC over 2 GB answers with it set, and is
+	 * then sector addressed.
+	 */
+	ocr = (ocr & slot->s_cur_ocr & OCR_VOLTAGE_MASK) | OCR_CCS;
 	for (count = 1000000; count != 0; count -= 10000) {
 		uint32_t	r3;
 
@@ -219,6 +226,8 @@ sda_init_mmc(sda_slot_t *slot)
 		/* Now check the busy bit */
 		if (r3 & OCR_POWER_UP) {
 			slot->s_flags |= SLOTF_MMC;
+			if (r3 & OCR_CCS)
+				slot->s_flags |= SLOTF_MMC_SECTOR;
 			return (SDA_EOK);
 		}
 
@@ -347,6 +356,11 @@ sda_init_card(sda_slot_t *slot)
 	 * Lets go to 4-bit bus mode, if possible.
 	 */
 	if ((rv = sda_init_width(slot)) != SDA_EOK) {
+		goto done;
+	}
+
+	/* MMC 4 and later: EXT_CSD, high speed and a wide bus */
+	if ((rv = sda_init_mmc_ext(slot)) != SDA_EOK) {
 		goto done;
 	}
 
@@ -522,8 +536,17 @@ sda_init_ifcond(sda_slot_t *slot)
 		slot->s_flags &= ~SLOTF_IFCOND;
 
 	} else if (resp != vchk) {
-		sda_slot_err(slot, "Card voltages incompatible! (%x)", resp);
-		return (SDA_ENOTSUP);
+		/*
+		 * Not an SD 2.0 answer.  An MMC has no SEND_IF_COND (its CMD8 is
+		 * SEND_EXT_CSD, only in the transfer state), but one left in an
+		 * odd state by the firmware has been seen to answer it (with 0).
+		 * As Linux, go on probing (SDIO, SD, MMC) after a reset; an SD
+		 * card that really can't take the voltage fails its ACMD41.
+		 */
+		sda_slot_debug(slot, "SEND_IF_COND answer %x, not %x: not SD 2.0",
+		    resp, vchk);
+		(void) sda_init_cmd(slot, CMD_GO_IDLE, 0, R0, NULL);
+		slot->s_flags &= ~SLOTF_IFCOND;
 
 	} else {
 		/* SDHC compliant */
@@ -648,5 +671,176 @@ sda_init_highspeed(sda_slot_t *slot)
 		slot->s_maxclk = 50000000;
 	}
 
+	return (rv);
+}
+
+/*
+ * MMC 4 and later (eMMC): EXT_CSD, the switch to high speed timing, and to
+ * an 8 or 4 bit bus.  The EXT_CSD bytes used (JEDEC JESD84):
+ */
+#define	EXT_CSD_BUS_WIDTH	183	/* W: 0 1 bit, 1 4 bits, 2 8 bits */
+#define	EXT_CSD_HS_TIMING	185	/* W: 1 high speed */
+#define	EXT_CSD_REV		192
+#define	EXT_CSD_CARD_TYPE	196	/* bit 0 HS 26 MHz, bit 1 HS 52 MHz */
+#define	EXT_CSD_SEC_COUNT	212	/* 4 bytes, little endian */
+#define	MMC_CMD_SEND_EXT_CSD	8	/* MMC's CMD8, not SD's SEND_IF_COND */
+#define	MMC_SWITCH_WRITE_BYTE	3
+
+static sda_err_t
+sda_init_mmc_ext_csd(sda_slot_t *slot, uint8_t *ext)
+{
+	sda_cmd_t	*cmdp;
+	sda_err_t	errno;
+
+	cmdp = sda_cmd_alloc(slot, MMC_CMD_SEND_EXT_CSD, 0, R1, NULL,
+	    KM_SLEEP);
+	cmdp->sc_flags |= SDA_CMDF_INIT | SDA_CMDF_DAT | SDA_CMDF_READ;
+	cmdp->sc_blksz = 512;
+	cmdp->sc_nblks = 1;
+	cmdp->sc_kvaddr = (void *)ext;
+
+	errno = sda_cmd_exec(slot, cmdp, NULL);
+
+	sda_cmd_free(cmdp);
+
+	return (errno);
+}
+
+/*
+ * CMD6 SWITCH, write one byte of EXT_CSD's modes segment; then wait for the
+ * card to be back in the transfer state, and check SWITCH_ERROR.
+ */
+static sda_err_t
+sda_init_mmc_switch(sda_slot_t *slot, uint8_t index, uint8_t value)
+{
+	uint32_t	arg;
+	uint32_t	resp;
+	sda_err_t	rv;
+	int		tries;
+
+	arg = (MMC_SWITCH_WRITE_BYTE << 24) | ((uint32_t)index << 16) |
+	    ((uint32_t)value << 8);
+	if ((rv = sda_init_cmd(slot, CMD_SWITCH_FUNC, arg, R1b, &resp)) !=
+	    SDA_EOK) {
+		return (rv);
+	}
+
+	for (tries = 0; tries < 1000; tries++) {
+		rv = sda_init_cmd(slot, CMD_SEND_STATUS, slot->s_rca << 16, R1,
+		    &resp);
+		if (rv != SDA_EOK) {
+			return (rv);
+		}
+		if (resp & R1_SWITCH_ERROR) {
+			return (SDA_EPROTO);
+		}
+		if ((R1_STATE(resp) == R1_STATE_TRAN) &&
+		    (resp & R1_READY_FOR_DATA)) {
+			return (SDA_EOK);
+		}
+		delay(drv_usectohz(1000));
+	}
+	return (SDA_ETIME);
+}
+
+/*
+ * Set the bus width on card and host, and check it by reading EXT_CSD
+ * again: its fixed fields must match what the 1 bit read gave.
+ */
+static sda_err_t
+sda_init_mmc_width(sda_slot_t *slot, int width, const uint8_t *ext,
+    uint8_t *ext2)
+{
+	uint8_t		val = (width == 8) ? 2 : 1;
+	sda_err_t	rv;
+
+	if ((rv = sda_init_mmc_switch(slot, EXT_CSD_BUS_WIDTH, val)) !=
+	    SDA_EOK) {
+		return (rv);
+	}
+	if ((rv = sda_setprop(slot, SDA_PROP_BUSWIDTH, width)) != SDA_EOK) {
+		(void) sda_init_mmc_switch(slot, EXT_CSD_BUS_WIDTH, 0);
+		return (rv);
+	}
+	if (((rv = sda_init_mmc_ext_csd(slot, ext2)) == SDA_EOK) &&
+	    (bcmp(&ext[EXT_CSD_SEC_COUNT], &ext2[EXT_CSD_SEC_COUNT], 4) == 0) &&
+	    (ext[EXT_CSD_REV] == ext2[EXT_CSD_REV]) &&
+	    (ext[EXT_CSD_CARD_TYPE] == ext2[EXT_CSD_CARD_TYPE])) {
+		return (SDA_EOK);
+	}
+
+	/* back to 1 bit */
+	sda_slot_err(slot, "MMC %d bit bus failed its check (%d)", width, rv);
+	(void) sda_init_mmc_switch(slot, EXT_CSD_BUS_WIDTH, 0);
+	(void) sda_setprop(slot, SDA_PROP_BUSWIDTH, 1);
+	return (rv == SDA_EOK ? SDA_EIO : rv);
+}
+
+sda_err_t
+sda_init_mmc_ext(sda_slot_t *slot)
+{
+	uint8_t		*ext;
+	uint8_t		*ext2;
+	uint8_t		type;
+	sda_err_t	rv;
+
+	if ((slot->s_flags & SLOTF_MMC) == 0) {
+		return (SDA_EOK);
+	}
+	/* SPEC_VERS: EXT_CSD came with MMC 4 */
+	if (sda_mem_getbits(slot->s_rcsd, 125, 4) < 4) {
+		if (slot->s_flags & SLOTF_MMC_SECTOR) {
+			sda_slot_err(slot, "Sector addressed MMC before 4.0");
+			return (SDA_ENOTSUP);
+		}
+		return (SDA_EOK);
+	}
+
+	ext = kmem_zalloc(512, KM_SLEEP);
+	ext2 = kmem_zalloc(512, KM_SLEEP);
+
+	if ((rv = sda_init_mmc_ext_csd(slot, ext)) != SDA_EOK) {
+		sda_slot_err(slot, "Failed reading MMC EXT_CSD (%d)", rv);
+		goto done;
+	}
+	slot->s_mmc_sectors = ext[EXT_CSD_SEC_COUNT] |
+	    (ext[EXT_CSD_SEC_COUNT + 1] << 8) |
+	    (ext[EXT_CSD_SEC_COUNT + 2] << 16) |
+	    ((uint32_t)ext[EXT_CSD_SEC_COUNT + 3] << 24);
+	type = ext[EXT_CSD_CARD_TYPE];
+	sda_slot_debug(slot, "MMC EXT_CSD rev %u, card type 0x%x, %u sectors",
+	    ext[EXT_CSD_REV], type, slot->s_mmc_sectors);
+
+	/* high speed timing: 52 or 26 MHz */
+	if (((slot->s_caps & SLOT_CAP_HISPEED) != 0) && ((type & 3) != 0)) {
+		if ((rv = sda_init_mmc_switch(slot, EXT_CSD_HS_TIMING, 1)) !=
+		    SDA_EOK) {
+			sda_slot_err(slot, "MMC high speed switch failed (%d)",
+			    rv);
+			rv = SDA_EOK;	/* stay at the default speed */
+		} else if ((rv = sda_setprop(slot, SDA_PROP_HISPEED, 1)) !=
+		    SDA_EOK) {
+			sda_slot_err(slot, "Failed setting slot to high speed "
+			    "mode");
+			goto done;
+		} else {
+			slot->s_maxclk = (type & 2) ? 52000000 : 26000000;
+			sda_init_clock(slot, slot->s_maxclk);
+		}
+	}
+
+	/* the widest bus that works; failing that, stay at 1 bit */
+	if ((slot->s_caps & SLOT_CAP_8BITS) != 0 &&
+	    sda_init_mmc_width(slot, 8, ext, ext2) == SDA_EOK) {
+		sda_slot_debug(slot, "MMC 8 bit bus");
+	} else if ((slot->s_caps & SLOT_CAP_4BITS) != 0 &&
+	    sda_init_mmc_width(slot, 4, ext, ext2) == SDA_EOK) {
+		sda_slot_debug(slot, "MMC 4 bit bus");
+	}
+	rv = SDA_EOK;
+
+done:
+	kmem_free(ext, 512);
+	kmem_free(ext2, 512);
 	return (rv);
 }
