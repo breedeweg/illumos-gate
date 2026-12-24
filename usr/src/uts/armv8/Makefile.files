@@ -173,6 +173,7 @@ GICV2M_OBJS += gicv2m.o
 GICTHREE_OBJS += gicthree.o
 GICV3_ITS_OBJS += gicv3_its.o
 EQOS_OBJS += eqos.o
+DWMMC_OBJS += dwmmc.o
 
 PL03ONE_OBJS += pl03one.o
 

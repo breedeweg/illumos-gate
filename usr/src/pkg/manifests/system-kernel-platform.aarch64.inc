@@ -51,6 +51,7 @@ file path=platform/armv8/kernel/drv/$(ARCH)/arm_gtmr
 file path=platform/armv8/kernel/drv/$(ARCH)/cpudrv
 file path=platform/armv8/kernel/drv/$(ARCH)/cpunex
 file path=platform/armv8/kernel/drv/$(ARCH)/efi
+file path=platform/armv8/kernel/drv/$(ARCH)/dwmmc
 file path=platform/armv8/kernel/drv/$(ARCH)/efifb
 file path=platform/armv8/kernel/drv/$(ARCH)/eqos
 file path=platform/armv8/kernel/drv/$(ARCH)/gicthree
@@ -138,6 +139,7 @@ driver name=cpudrv \
     alias=arm,neoverse-v3ae
 driver name=cpunex
 driver name=devfdt perms="* 0400 root sys"
+driver name=dwmmc alias=rockchip,rk3288-dw-mshc
 driver name=ecam alias=pci-host-ecam-generic
 driver name=efi perms="* 0600 root sys" devlink=type=ddi_pseudo;name=efi\t\M0
 driver name=efifb
