@@ -20,6 +20,7 @@
  */
 /*
  * Copyright 2009 Sun Microsystems, Inc.  All rights reserved.
+ * Copyright 2026 William Wanders
  * Use is subject to license terms.
  */
 
@@ -609,6 +610,25 @@ _fini(void)
 /*
  * ohci_attach:
  */
+/*
+ * Whether the controller sits on PCI (and has configuration space), or on a
+ * platform bus.
+ */
+static boolean_t
+ohci_parent_is_pci(dev_info_t *dip)
+{
+	char *dt;
+	boolean_t pci = B_FALSE;
+
+	if (ddi_prop_lookup_string(DDI_DEV_T_ANY, ddi_get_parent(dip),
+	    DDI_PROP_DONTPASS, "device_type", &dt) == DDI_SUCCESS) {
+		pci = (strcmp(dt, "pci") == 0 || strcmp(dt, "pciex") == 0);
+		ddi_prop_free(dt);
+	}
+
+	return (pci);
+}
+
 static int
 ohci_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 {
@@ -664,6 +684,15 @@ ohci_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	/* Initialize the kstat structures */
 	ohci_create_stats(ohcip);
 
+	ohcip->ohci_pci = ohci_parent_is_pci(dip);
+	/*
+	 * Off PCI the controller may not snoop the CPU caches (ACPI _CCA 0),
+	 * and the driver syncs its descriptors only for the CPU: give it
+	 * memory that is not cached.
+	 */
+	ohcip->ohci_dma_mem_flags = DDI_DMA_CONSISTENT |
+	    (ohcip->ohci_pci ? 0 : IOMEM_DATA_UC_WR_COMBINE);
+
 	/* Create the td and ed pools */
 	if (ohci_allocate_pools(ohcip) != DDI_SUCCESS) {
 		(void) ohci_cleanup(ohcip);
@@ -678,13 +707,15 @@ ohci_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		return (DDI_FAILURE);
 	}
 
-	/* Get the ohci chip vendor and device id */
-	ohcip->ohci_vendor_id = pci_config_get16(
-	    ohcip->ohci_config_handle, PCI_CONF_VENID);
-	ohcip->ohci_device_id = pci_config_get16(
-	    ohcip->ohci_config_handle, PCI_CONF_DEVID);
-	ohcip->ohci_rev_id = pci_config_get8(
-	    ohcip->ohci_config_handle, PCI_CONF_REVID);
+	/* Get the ohci chip vendor and device id (none off PCI) */
+	if (ohcip->ohci_pci) {
+		ohcip->ohci_vendor_id = pci_config_get16(
+		    ohcip->ohci_config_handle, PCI_CONF_VENID);
+		ohcip->ohci_device_id = pci_config_get16(
+		    ohcip->ohci_config_handle, PCI_CONF_DEVID);
+		ohcip->ohci_rev_id = pci_config_get8(
+		    ohcip->ohci_config_handle, PCI_CONF_REVID);
+	}
 
 	/* Register interrupts */
 	if (ohci_register_intrs_and_init_mutex(ohcip) != DDI_SUCCESS) {
@@ -977,7 +1008,7 @@ ohci_allocate_pools(ohci_state_t	*ohcip)
 	if (ddi_dma_mem_alloc(ohcip->ohci_td_pool_dma_handle,
 	    ohci_td_pool_size * sizeof (ohci_td_t),
 	    &dev_attr,
-	    DDI_DMA_CONSISTENT,
+	    ohcip->ohci_dma_mem_flags,
 	    DDI_DMA_SLEEP,
 	    0,
 	    (caddr_t *)&ohcip->ohci_td_pool_addr,
@@ -1047,7 +1078,7 @@ ohci_allocate_pools(ohci_state_t	*ohcip)
 	if (ddi_dma_mem_alloc(ohcip->ohci_ed_pool_dma_handle,
 	    ohci_ed_pool_size * sizeof (ohci_ed_t),
 	    &dev_attr,
-	    DDI_DMA_CONSISTENT,
+	    ohcip->ohci_dma_mem_flags,
 	    DDI_DMA_SLEEP,
 	    0,
 	    (caddr_t *)&ohcip->ohci_ed_pool_addr,
@@ -1160,8 +1191,11 @@ ohci_map_regs(ohci_state_t	*ohcip)
 	attr.devacc_attr_endian_flags  = DDI_STRUCTURE_LE_ACC;
 	attr.devacc_attr_dataorder = DDI_STRICTORDER_ACC;
 
-	/* Map in operational registers */
-	if (ddi_regs_map_setup(ohcip->ohci_dip, 1,
+	/*
+	 * Map in operational registers: BAR 0 (regs[1]) on PCI, the first
+	 * register set on a platform bus (an ACPI device with _CLS 0c0310).
+	 */
+	if (ddi_regs_map_setup(ohcip->ohci_dip, ohcip->ohci_pci ? 1 : 0,
 	    (caddr_t *)&ohcip->ohci_regsp, 0,
 	    sizeof (ohci_regs_t), &attr,
 	    &ohcip->ohci_regs_handle) != DDI_SUCCESS) {
@@ -1171,6 +1205,10 @@ ohci_map_regs(ohci_state_t	*ohcip)
 
 		return (DDI_FAILURE);
 	}
+
+	/* No configuration space off PCI */
+	if (!ohcip->ohci_pci)
+		return (DDI_SUCCESS);
 
 	if (pci_config_setup(ohcip->ohci_dip,
 	    &ohcip->ohci_config_handle) != DDI_SUCCESS) {
@@ -1733,7 +1771,7 @@ ohci_init_hcca(ohci_state_t	*ohcip)
 	if (ddi_dma_mem_alloc(ohcip->ohci_hcca_dma_handle,
 	    2 * sizeof (ohci_hcca_t),
 	    &dev_attr,
-	    DDI_DMA_CONSISTENT,
+	    ohcip->ohci_dma_mem_flags,
 	    DDI_DMA_SLEEP,
 	    0,
 	    (caddr_t *)&ohcip->ohci_hccap,
@@ -6913,7 +6951,7 @@ ohci_create_transfer_wrapper(
 
 	/* Allocate the memory */
 	result = ddi_dma_mem_alloc(tw->tw_dmahandle, length,
-	    &dev_attr, DDI_DMA_CONSISTENT, dmamem_wait, NULL,
+	    &dev_attr, ohcip->ohci_dma_mem_flags, dmamem_wait, NULL,
 	    (caddr_t *)&tw->tw_buf, &real_length, &tw->tw_accesshandle);
 
 	if (result != DDI_SUCCESS) {
@@ -7110,7 +7148,7 @@ ohci_create_isoc_transfer_wrapper(
 
 		/* Allocate the memory */
 		result = ddi_dma_mem_alloc(tw->tw_isoc_bufs[i].dma_handle,
-		    xfer_size, &dev_attr, DDI_DMA_CONSISTENT, dmamem_wait,
+		    xfer_size, &dev_attr, ohcip->ohci_dma_mem_flags, dmamem_wait,
 		    NULL, (caddr_t *)&tw->tw_isoc_bufs[i].buf_addr,
 		    &real_length, &tw->tw_isoc_bufs[i].mem_handle);
 

@@ -20,6 +20,7 @@
  */
 /*
  * Copyright 2009 Sun Microsystems, Inc.  All rights reserved.
+ * Copyright 2026 William Wanders
  * Use is subject to license terms.
  */
 
@@ -200,6 +201,26 @@ _fini(void)
  *
  * Return     : DDI_SUCCESS / DDI_FAILURE.
  */
+/*
+ * Whether the controller sits on PCI (and has configuration space), or on a
+ * platform bus (an ACPI PNP0D20 device, say), where its registers are regs[0]
+ * rather than BAR 0 (regs[1]).
+ */
+static boolean_t
+ehci_parent_is_pci(dev_info_t *dip)
+{
+	char *dt;
+	boolean_t pci = B_FALSE;
+
+	if (ddi_prop_lookup_string(DDI_DEV_T_ANY, ddi_get_parent(dip),
+	    DDI_PROP_DONTPASS, "device_type", &dt) == DDI_SUCCESS) {
+		pci = (strcmp(dt, "pci") == 0 || strcmp(dt, "pciex") == 0);
+		ddi_prop_free(dt);
+	}
+
+	return (pci);
+}
+
 static int
 ehci_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 {
@@ -248,6 +269,14 @@ ehci_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	/* Save the dip and instance */
 	ehcip->ehci_dip = dip;
 	ehcip->ehci_instance = instance;
+	ehcip->ehci_pci = ehci_parent_is_pci(dip);
+	/*
+	 * Off PCI the controller may not snoop the CPU caches (ACPI _CCA 0),
+	 * and the driver syncs its descriptors only for the CPU: give it
+	 * memory that is not cached.
+	 */
+	ehcip->ehci_dma_mem_flags = DDI_DMA_CONSISTENT |
+	    (ehcip->ehci_pci ? 0 : IOMEM_DATA_UC_WR_COMBINE);
 
 	/* Map the registers */
 	if (ehci_map_regs(ehcip) != DDI_SUCCESS) {
@@ -256,13 +285,15 @@ ehci_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 		return (DDI_FAILURE);
 	}
 
-	/* Get the ehci chip vendor and device id */
-	ehcip->ehci_vendor_id = pci_config_get16(
-	    ehcip->ehci_config_handle, PCI_CONF_VENID);
-	ehcip->ehci_device_id = pci_config_get16(
-	    ehcip->ehci_config_handle, PCI_CONF_DEVID);
-	ehcip->ehci_rev_id = pci_config_get8(
-	    ehcip->ehci_config_handle, PCI_CONF_REVID);
+	/* Get the ehci chip vendor and device id (none off PCI) */
+	if (ehcip->ehci_pci) {
+		ehcip->ehci_vendor_id = pci_config_get16(
+		    ehcip->ehci_config_handle, PCI_CONF_VENID);
+		ehcip->ehci_device_id = pci_config_get16(
+		    ehcip->ehci_config_handle, PCI_CONF_DEVID);
+		ehcip->ehci_rev_id = pci_config_get8(
+		    ehcip->ehci_config_handle, PCI_CONF_REVID);
+	}
 
 	/* Initialize the DMA attributes */
 	ehci_set_dma_attributes(ehcip);

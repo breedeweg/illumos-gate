@@ -20,6 +20,7 @@
  */
 /*
  * Copyright (c) 2002, 2010, Oracle and/or its affiliates. All rights reserved.
+ * Copyright 2026 William Wanders
  */
 
 #ifndef _SYS_USB_EHCID_H
@@ -83,6 +84,8 @@ typedef struct ehci_state {
 	ehci_regs_t		*ehci_regsp;		/* Operational Regs */
 
 	ddi_acc_handle_t	ehci_config_handle;	/* Config space hndle */
+	boolean_t		ehci_pci;		/* else on a platform bus */
+	uint_t			ehci_dma_mem_flags;	/* ddi_dma_mem_alloc */
 	uint_t			ehci_frame_interval;	/* Frme inter reg */
 	ddi_dma_attr_t		ehci_dma_attr;		/* DMA attributes */
 
@@ -866,60 +869,104 @@ _NOTE(MUTEX_PROTECTS_DATA(ehci_state_t::ehci_int_mutex, ehci_isoc_xwrapper_t))
 
 
 /*
+ * The host controller reads and writes its schedule (QHs, qTDs, iTDs, the
+ * periodic frame list) in memory. Off PCI it need not snoop the CPU caches
+ * (an ACPI device with _CCA 0): there that memory is mapped non-cacheable
+ * (ehci_dma_mem_flags), which is weakly ordered on aarch64, and a barrier
+ * before each access to it, and before each register write that hands the
+ * controller work, keeps the controller's view in program order.
+ */
+static __inline__ void
+ehci_dma_barrier(void)
+{
+#if defined(__aarch64__)
+	__asm__ __volatile__("dmb sy" ::: "memory");
+#endif
+}
+
+static __inline__ uint32_t
+ehci_dma_get32(ddi_acc_handle_t hdl, uint32_t *addr)
+{
+	ehci_dma_barrier();
+	return (ddi_get32(hdl, addr));
+}
+
+static __inline__ void
+ehci_dma_put32(ddi_acc_handle_t hdl, uint32_t *addr, uint32_t val)
+{
+	ehci_dma_barrier();
+	ddi_put32(hdl, addr, val);
+}
+
+static __inline__ uint64_t
+ehci_dma_get64(ddi_acc_handle_t hdl, uint64_t *addr)
+{
+	ehci_dma_barrier();
+	return (ddi_get64(hdl, addr));
+}
+
+static __inline__ void
+ehci_dma_put64(ddi_acc_handle_t hdl, uint64_t *addr, uint64_t val)
+{
+	ehci_dma_barrier();
+	ddi_put64(hdl, addr, val);
+}
+
+/*
  * Macros for setting/getting information
  */
-#define	Get_QH(addr)		ddi_get32(ehcip->ehci_qh_pool_mem_handle, \
+#define	Get_QH(addr)		ehci_dma_get32(ehcip->ehci_qh_pool_mem_handle, \
 					(uint32_t *)&addr)
 
-#define	Set_QH(addr, val)	ddi_put32(ehcip->ehci_qh_pool_mem_handle,  \
+#define	Set_QH(addr, val)	ehci_dma_put32(ehcip->ehci_qh_pool_mem_handle,  \
 					((uint32_t *)&addr), \
 					((int32_t)(val)))
 
-#define	Get_QTD(addr)		ddi_get32(ehcip->ehci_qtd_pool_mem_handle, \
+#define	Get_QTD(addr)		ehci_dma_get32(ehcip->ehci_qtd_pool_mem_handle, \
 					(uint32_t *)&addr)
 
-#define	Set_QTD(addr, val)	ddi_put32(ehcip->ehci_qtd_pool_mem_handle, \
+#define	Set_QTD(addr, val)	ehci_dma_put32(ehcip->ehci_qtd_pool_mem_handle, \
 					((uint32_t *)&addr), \
 					((int32_t)(val)))
 
-#define	Get_ITD(addr)		ddi_get32(ehcip->ehci_itd_pool_mem_handle, \
+#define	Get_ITD(addr)		ehci_dma_get32(ehcip->ehci_itd_pool_mem_handle, \
 					(uint32_t *)&addr)
 
-#define	Set_ITD(addr, val)	ddi_put32(ehcip->ehci_itd_pool_mem_handle, \
+#define	Set_ITD(addr, val)	ehci_dma_put32(ehcip->ehci_itd_pool_mem_handle, \
 					((uint32_t *)&addr), \
 					((int32_t)(val)))
 
-#define	Get_ITD_BODY(ptr, addr)		ddi_get32( \
+#define	Get_ITD_BODY(ptr, addr)		ehci_dma_get32( \
 					    ehcip->ehci_itd_pool_mem_handle, \
 					    (uint32_t *)&ptr->itd_body[addr])
 
-#define	Set_ITD_BODY(ptr, addr, val)	ddi_put32( \
+#define	Set_ITD_BODY(ptr, addr, val)	ehci_dma_put32( \
 					    ehcip->ehci_itd_pool_mem_handle, \
 					    ((uint32_t *)&ptr->itd_body[addr]),\
 					    ((int32_t)(val)))
 
-#define	Get_ITD_INDEX(ptr, pos)		ddi_get32( \
+#define	Get_ITD_INDEX(ptr, pos)		ehci_dma_get32( \
 					    ehcip->ehci_itd_pool_mem_handle, \
 					    (uint32_t *)&ptr->itd_index[pos])
 
-#define	Set_ITD_INDEX(ptr, pos, val)	ddi_put32( \
+#define	Set_ITD_INDEX(ptr, pos, val)	ehci_dma_put32( \
 					    ehcip->ehci_itd_pool_mem_handle, \
 					    ((uint32_t *)&ptr->itd_index[pos]),\
 					    ((uint32_t)(val)))
 
-#define	Get_ITD_FRAME(addr)		ddi_get64( \
+#define	Get_ITD_FRAME(addr)		ehci_dma_get64( \
 					    ehcip->ehci_itd_pool_mem_handle, \
 					    (uint64_t *)&addr)
 
-#define	Set_ITD_FRAME(addr, val)	ddi_put64( \
+#define	Set_ITD_FRAME(addr, val)	ehci_dma_put64( \
 					    ehcip->ehci_itd_pool_mem_handle, \
 					    ((uint64_t *)&addr), \
 					    (val))
 
-#define	Get_PFLT(addr)		ddi_get32(ehcip->ehci_pflt_mem_handle, \
+#define	Get_PFLT(addr)		ehci_dma_get32(ehcip->ehci_pflt_mem_handle, \
 					(uint32_t *)&addr)
 
-#define	Set_PFLT(addr, val)	ddi_put32(ehcip->ehci_pflt_mem_handle, \
+#define	Set_PFLT(addr, val)	ehci_dma_put32(ehcip->ehci_pflt_mem_handle, \
 					((uint32_t *)&addr), \
 					((int32_t)(uintptr_t)(val)))
 
@@ -935,7 +982,7 @@ _NOTE(MUTEX_PROTECTS_DATA(ehci_state_t::ehci_int_mutex, ehci_isoc_xwrapper_t))
 #define	Get_OpReg(addr)		ddi_get32(ehcip->ehci_caps_handle, \
 					(uint32_t *)&ehcip->ehci_regsp->addr)
 
-#define	Set_OpReg(addr, val)	ddi_put32(ehcip->ehci_caps_handle, \
+#define	Set_OpReg(addr, val)	ehci_dma_put32(ehcip->ehci_caps_handle, \
 				((uint32_t *)&ehcip->ehci_regsp->addr), \
 					((int32_t)(val)))
 

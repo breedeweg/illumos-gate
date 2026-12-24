@@ -20,6 +20,7 @@
  */
 /*
  * Copyright 2009 Sun Microsystems, Inc.  All rights reserved.
+ * Copyright 2026 William Wanders
  * Use is subject to license terms.
  */
 
@@ -131,6 +132,8 @@ typedef struct ohci_state {
 	ddi_acc_handle_t	ohci_regs_handle;	/* Reg handle */
 
 	ddi_acc_handle_t	ohci_config_handle;	/* Config space hndle */
+	boolean_t		ohci_pci;		/* else on a platform bus */
+	uint_t			ohci_dma_mem_flags;	/* ddi_dma_mem_alloc */
 	uint_t			ohci_frame_interval;	/* Frme inter reg */
 	ddi_dma_attr_t		ohci_dma_attr;		/* DMA attributes */
 
@@ -761,31 +764,61 @@ _NOTE(MUTEX_PROTECTS_DATA(ohci_state_t::ohci_int_mutex, ohci_trans_wrapper))
 /*
  * Macros for setting/getting information
  */
-#define	Get_ED(addr)		ddi_get32(ohcip->ohci_ed_pool_mem_handle, \
+/*
+ * The host controller reads and writes its EDs, TDs and HCCA in memory. Off
+ * PCI it need not snoop the CPU caches (an ACPI device with _CCA 0): there
+ * that memory is mapped non-cacheable (ohci_dma_mem_flags), which is weakly
+ * ordered on aarch64, and a barrier before each access to it, and before each
+ * register write that hands the controller work, keeps the controller's view
+ * in program order.
+ */
+static __inline__ void
+ohci_dma_barrier(void)
+{
+#if defined(__aarch64__)
+	__asm__ __volatile__("dmb sy" ::: "memory");
+#endif
+}
+
+static __inline__ uint32_t
+ohci_dma_get32(ddi_acc_handle_t hdl, uint32_t *addr)
+{
+	ohci_dma_barrier();
+	return (ddi_get32(hdl, addr));
+}
+
+static __inline__ void
+ohci_dma_put32(ddi_acc_handle_t hdl, uint32_t *addr, uint32_t val)
+{
+	ohci_dma_barrier();
+	ddi_put32(hdl, addr, val);
+}
+
+#define	Get_ED(addr)		ohci_dma_get32(ohcip->ohci_ed_pool_mem_handle, \
 					(uint32_t *)&addr)
 
-#define	Set_ED(addr, val)	ddi_put32(ohcip->ohci_ed_pool_mem_handle,  \
+#define	Set_ED(addr, val)	ohci_dma_put32(ohcip->ohci_ed_pool_mem_handle,  \
 					((uint32_t *)&addr), \
 					((int32_t)(val)))
 
-#define	Get_TD(addr)		ddi_get32(ohcip->ohci_td_pool_mem_handle, \
+#define	Get_TD(addr)		ohci_dma_get32(ohcip->ohci_td_pool_mem_handle, \
 					(uint32_t *)&addr)
 
-#define	Set_TD(addr, val)	ddi_put32(ohcip->ohci_td_pool_mem_handle, \
+#define	Set_TD(addr, val)	ohci_dma_put32(ohcip->ohci_td_pool_mem_handle, \
 					((uint32_t *)&addr), \
 					((uint32_t)(uintptr_t)(val)))
 
-#define	Get_HCCA(addr)		ddi_get32(ohcip->ohci_hcca_mem_handle, \
+#define	Get_HCCA(addr)		ohci_dma_get32(ohcip->ohci_hcca_mem_handle, \
 					(uint32_t *)&addr)
 
-#define	Set_HCCA(addr, val)	ddi_put32(ohcip->ohci_hcca_mem_handle, \
+#define	Set_HCCA(addr, val)	ohci_dma_put32(ohcip->ohci_hcca_mem_handle, \
 					((uint32_t *)&addr), \
 					((int32_t)(val)))
 
 #define	Get_OpReg(addr)		ddi_get32(ohcip->ohci_regs_handle, \
 					(uint32_t *)&ohcip->ohci_regsp->addr)
 
-#define	Set_OpReg(addr, val)	ddi_put32(ohcip->ohci_regs_handle, \
+#define	Set_OpReg(addr, val)	ohci_dma_put32(ohcip->ohci_regs_handle, \
 				((uint32_t *)&ohcip->ohci_regsp->addr), \
 					((int32_t)(val)))
 

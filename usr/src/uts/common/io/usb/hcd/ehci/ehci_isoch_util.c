@@ -22,6 +22,7 @@
 /*
  * Copyright (c) 2004, 2010, Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2016 by Delphix. All rights reserved.
+ * Copyright 2026 William Wanders
  */
 
 /*
@@ -205,7 +206,7 @@ ehci_allocate_isoc_pools(ehci_state_t	*ehcip)
 	result = ddi_dma_mem_alloc(ehcip->ehci_itd_pool_dma_handle,
 	    ehci_itd_pool_size * sizeof (ehci_itd_t),
 	    &dev_attr,
-	    DDI_DMA_CONSISTENT,
+	    ehcip->ehci_dma_mem_flags,
 	    DDI_DMA_SLEEP,
 	    0,
 	    (caddr_t *)&ehcip->ehci_itd_pool_addr,
@@ -400,7 +401,7 @@ ehci_allocate_itw(
 	result = ddi_dma_mem_alloc(itw->itw_dmahandle,
 	    length,
 	    &dev_attr,
-	    DDI_DMA_CONSISTENT,
+	    ehcip->ehci_dma_mem_flags,
 	    DDI_DMA_DONTWAIT,
 	    NULL,
 	    (caddr_t *)&itw->itw_buf,

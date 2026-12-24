@@ -251,11 +251,14 @@ file path=usr/share/man/man9s/usba_pipe_handle_data.9s
 link path=usr/share/man/man9s/usba_pipe_handle_data_t.9s \
     target=usba_pipe_handle_data.9s
 driver name=ehci perms="* 0644 root sys" \
+    alias=PNP0D20 \
+    alias=mmioclass,0c0320 \
     alias=pciclass,0c0320 \
     alias=pciexclass,0c0320
 driver name=hid perms="* 0600 root sys" alias=usbif,class3
 driver name=hubd perms="* 0644 root sys" alias=usbif,class9
 driver name=ohci perms="* 0644 root sys" \
+    alias=mmioclass,0c0310 \
     alias=pciclass,0c0310 \
     alias=pciexclass,0c0310
 driver name=scsa2usb \

@@ -22,6 +22,7 @@
 /*
  * Copyright (c) 2002, 2010, Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2018, Joyent, Inc.
+ * Copyright 2026 William Wanders
  */
 
 /*
@@ -418,7 +419,7 @@ ehci_allocate_pools(ehci_state_t	*ehcip)
 	if (ddi_dma_mem_alloc(ehcip->ehci_qtd_pool_dma_handle,
 	    ehci_qtd_pool_size * sizeof (ehci_qtd_t),
 	    &dev_attr,
-	    DDI_DMA_CONSISTENT,
+	    ehcip->ehci_dma_mem_flags,
 	    DDI_DMA_SLEEP,
 	    0,
 	    (caddr_t *)&ehcip->ehci_qtd_pool_addr,
@@ -488,7 +489,7 @@ ehci_allocate_pools(ehci_state_t	*ehcip)
 	if (ddi_dma_mem_alloc(ehcip->ehci_qh_pool_dma_handle,
 	    ehci_qh_pool_size * sizeof (ehci_qh_t),
 	    &dev_attr,
-	    DDI_DMA_CONSISTENT,
+	    ehcip->ehci_dma_mem_flags,
 	    DDI_DMA_SLEEP,
 	    0,
 	    (caddr_t *)&ehcip->ehci_qh_pool_addr,
@@ -605,29 +606,37 @@ ehci_map_regs(ehci_state_t	*ehcip)
 	ddi_device_acc_attr_t	attr;
 	uint16_t		cmd_reg;
 	uint_t			length;
+	uint_t			rnumber;
 
 	USB_DPRINTF_L4(PRINT_MASK_ATTA, ehcip->ehci_log_hdl, "ehci_map_regs:");
 
-	/* Check to make sure we have memory access */
-	if (pci_config_setup(ehcip->ehci_dip,
-	    &ehcip->ehci_config_handle) != DDI_SUCCESS) {
+	if (ehcip->ehci_pci) {
+		/* Check to make sure we have memory access */
+		if (pci_config_setup(ehcip->ehci_dip,
+		    &ehcip->ehci_config_handle) != DDI_SUCCESS) {
 
-		USB_DPRINTF_L2(PRINT_MASK_ATTA, ehcip->ehci_log_hdl,
-		    "ehci_map_regs: Config error");
+			USB_DPRINTF_L2(PRINT_MASK_ATTA, ehcip->ehci_log_hdl,
+			    "ehci_map_regs: Config error");
 
-		return (DDI_FAILURE);
+			return (DDI_FAILURE);
+		}
+
+		/* Make sure Memory Access Enable is set */
+		cmd_reg = pci_config_get16(ehcip->ehci_config_handle,
+		    PCI_CONF_COMM);
+
+		if (!(cmd_reg & PCI_COMM_MAE)) {
+
+			USB_DPRINTF_L2(PRINT_MASK_ATTA, ehcip->ehci_log_hdl,
+			    "ehci_map_regs: Memory base address access "
+			    "disabled");
+
+			return (DDI_FAILURE);
+		}
 	}
 
-	/* Make sure Memory Access Enable is set */
-	cmd_reg = pci_config_get16(ehcip->ehci_config_handle, PCI_CONF_COMM);
-
-	if (!(cmd_reg & PCI_COMM_MAE)) {
-
-		USB_DPRINTF_L2(PRINT_MASK_ATTA, ehcip->ehci_log_hdl,
-		    "ehci_map_regs: Memory base address access disabled");
-
-		return (DDI_FAILURE);
-	}
+	/* BAR 0 on PCI; the first register set on a platform bus */
+	rnumber = ehcip->ehci_pci ? 1 : 0;
 
 	/* The host controller will be little endian */
 	attr.devacc_attr_version = DDI_DEVICE_ATTR_V0;
@@ -635,7 +644,7 @@ ehci_map_regs(ehci_state_t	*ehcip)
 	attr.devacc_attr_dataorder = DDI_STRICTORDER_ACC;
 
 	/* Map in EHCI Capability registers */
-	if (ddi_regs_map_setup(ehcip->ehci_dip, 1,
+	if (ddi_regs_map_setup(ehcip->ehci_dip, rnumber,
 	    (caddr_t *)&ehcip->ehci_capsp, 0,
 	    sizeof (ehci_caps_t), &attr,
 	    &ehcip->ehci_caps_handle) != DDI_SUCCESS) {
@@ -653,7 +662,7 @@ ehci_map_regs(ehci_state_t	*ehcip)
 	ddi_regs_map_free(&ehcip->ehci_caps_handle);
 
 	/* Re-map in EHCI Capability and Operational registers */
-	if (ddi_regs_map_setup(ehcip->ehci_dip, 1,
+	if (ddi_regs_map_setup(ehcip->ehci_dip, rnumber,
 	    (caddr_t *)&ehcip->ehci_capsp, 0,
 	    length + sizeof (ehci_regs_t), &attr,
 	    &ehcip->ehci_caps_handle) != DDI_SUCCESS) {
@@ -1022,9 +1031,13 @@ ehci_init_hardware(ehci_state_t	*ehcip)
 	}
 
 	/* set Memory Master Enable */
-	cmd_reg = pci_config_get16(ehcip->ehci_config_handle, PCI_CONF_COMM);
-	cmd_reg |= (PCI_COMM_MAE | PCI_COMM_ME);
-	pci_config_put16(ehcip->ehci_config_handle, PCI_CONF_COMM, cmd_reg);
+	if (ehcip->ehci_pci) {
+		cmd_reg = pci_config_get16(ehcip->ehci_config_handle,
+		    PCI_CONF_COMM);
+		cmd_reg |= (PCI_COMM_MAE | PCI_COMM_ME);
+		pci_config_put16(ehcip->ehci_config_handle, PCI_CONF_COMM,
+		    cmd_reg);
+	}
 
 	/* Reset the EHCI host controller */
 	Set_OpReg(ehci_command,
@@ -1547,7 +1560,7 @@ ehci_init_periodic_frame_lst_table(ehci_state_t *ehcip)
 
 	if (ddi_dma_mem_alloc(ehcip->ehci_pflt_dma_handle,
 	    sizeof (ehci_periodic_frame_list_t),
-	    &dev_attr, DDI_DMA_CONSISTENT, DDI_DMA_SLEEP,
+	    &dev_attr, ehcip->ehci_dma_mem_flags, DDI_DMA_SLEEP,
 	    0, (caddr_t *)&ehcip->ehci_periodic_frame_list_tablep,
 	    &real_length, &ehcip->ehci_pflt_mem_handle)) {
 

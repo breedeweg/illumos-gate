@@ -25,6 +25,7 @@
  */
 /*
  * Copyright 2026 Michael van der Westhuizen
+ * Copyright 2026 William Wanders
  */
 
 #include <sys/types.h>
@@ -71,9 +72,36 @@ static char *acpidev_device_well_known_hids[] = {
 	ACPIDEV_HID_DW_APB_UART,	/* asy(4D) */
 	ACPIDEV_HID_NS16550,		/* asy(4D) */
 	ACPIDEV_HID_XHCI,		/* xhci(4D), on a platform bus */
+	ACPIDEV_HID_EHCI,		/* ehci(4D), on a platform bus */
 	ACPIDEV_HID_GED,
 	ACPIDEV_HID_PWRBTN,
 };
+
+/*
+ * Also made into nodes: devices whose _CLS is a USB host controller (PCI class
+ * 0c03: 0c0310 OHCI, 0c0320 EHCI, 0c0330 xHCI), whatever their _HID; an OHCI
+ * on a platform bus has no HID of its own (PRP0001, with _DSD "generic-ohci").
+ * They get "mmioclass,0c03xx" in their compatible.
+ */
+static boolean_t
+acpidev_device_is_usb_hc(ACPI_DEVICE_INFO *info)
+{
+	if ((info->Valid & ACPI_VALID_CLS) == 0 ||
+	    info->ClassCode.String == NULL ||
+	    strlen(info->ClassCode.String) != 6) {
+		return (B_FALSE);
+	}
+
+	return (strncasecmp(info->ClassCode.String, "0c03", 4) == 0);
+}
+
+static boolean_t
+acpidev_device_is_known(ACPI_DEVICE_INFO *info)
+{
+	return (acpidev_match_device_id(info,
+	    ACPIDEV_ARRAY_PARAM(acpidev_device_well_known_hids)) ||
+	    acpidev_device_is_usb_hc(info));
+}
 
 static ACPI_STATUS acpidev_device_probe(acpidev_walk_info_t *infop);
 static acpidev_filter_result_t acpidev_device_filter(acpidev_walk_info_t *infop,
@@ -331,8 +359,7 @@ acpidev_device_probe(acpidev_walk_info_t *infop)
 	if (rc == AE_OK && infop->awi_op_type == ACPIDEV_OP_BOOT_REPROBE &&
 	    (infop->awi_flags & ACPIDEV_WI_DEVICE_CREATED) != 0 &&
 	    infop->awi_dip != NULL) {
-		if (acpidev_match_device_id(infop->awi_info,
-		    ACPIDEV_ARRAY_PARAM(acpidev_device_well_known_hids))) {
+		if (acpidev_device_is_known(infop->awi_info)) {
 			rc = acpidev_device_resource_process(infop);
 		}
 	}
@@ -413,8 +440,7 @@ acpidev_device_filter_known_leaves(acpidev_walk_info_t *infop, ACPI_HANDLE hdl,
 		return (ACPIDEV_FILTER_SKIP);
 	}
 
-	if (!acpidev_match_device_id(infop->awi_info,
-	    ACPIDEV_ARRAY_PARAM(acpidev_device_well_known_hids))) {
+	if (!acpidev_device_is_known(infop->awi_info)) {
 		return (ACPIDEV_FILTER_CONTINUE);
 	}
 
@@ -470,8 +496,7 @@ acpidev_device_init(acpidev_walk_info_t *infop)
 		return (AE_ERROR);
 	}
 
-	if (!acpidev_match_device_id(infop->awi_info,
-	    ACPIDEV_ARRAY_PARAM(acpidev_device_well_known_hids))) {
+	if (!acpidev_device_is_known(infop->awi_info)) {
 		if (ACPI_FAILURE(acpidev_set_compatible(infop,
 		    ACPIDEV_ARRAY_PARAM(compatible)))) {
 			return (AE_ERROR);
@@ -516,9 +541,14 @@ acpidev_device_init(acpidev_walk_info_t *infop)
 
 	/* Add the _CLS entry, if present and well-formed */
 	if (ncls != 0) {
+		char *cp;
+
 		(void) snprintf(cls_str, sizeof (cls_str),
 		    "mmioclass,%s", infop->awi_info->ClassCode.String);
 		cls_str[sizeof (cls_str) - 1] = '\0';
+		/* ACPICA writes the class in upper case; pciclass is lower */
+		for (cp = cls_str; *cp != '\0'; cp++)
+			*cp = tolower(*cp);
 		compat[i] = ddi_strdup(cls_str, KM_SLEEP);
 		++i;
 	}

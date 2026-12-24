@@ -23,6 +23,7 @@
  * Use is subject to license terms.
  * Copyright (c) 2016 by Delphix. All rights reserved.
  * Copyright (c) 2018, Joyent, Inc.
+ * Copyright 2026 William Wanders
  */
 
 /*
@@ -2149,7 +2150,7 @@ ohci_polled_create_tw(
 
 	/* Allocate the memory */
 	if ((result = ddi_dma_mem_alloc(tw->tw_dmahandle, POLLED_RAW_BUF_SIZE,
-	    &dev_attr, DDI_DMA_CONSISTENT, DDI_DMA_DONTWAIT, NULL,
+	    &dev_attr, ohcip->ohci_dma_mem_flags, DDI_DMA_DONTWAIT, NULL,
 	    &tw->tw_buf, &real_length, &tw->tw_accesshandle)) !=
 	    DDI_SUCCESS) {
 		ddi_dma_free_handle(&tw->tw_dmahandle);

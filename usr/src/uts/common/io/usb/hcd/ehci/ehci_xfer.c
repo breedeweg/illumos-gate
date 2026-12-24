@@ -21,6 +21,7 @@
 
 /*
  * Copyright (c) 2002, 2010, Oracle and/or its affiliates. All rights reserved.
+ * Copyright 2026 William Wanders
  */
 
 /*
@@ -3042,7 +3043,7 @@ ehci_create_transfer_wrapper(
 
 	/* Allocate the memory */
 	result = ddi_dma_mem_alloc(tw->tw_dmahandle, length,
-	    &dev_attr, DDI_DMA_CONSISTENT, dmamem_wait, NULL,
+	    &dev_attr, ehcip->ehci_dma_mem_flags, dmamem_wait, NULL,
 	    (caddr_t *)&tw->tw_buf, &real_length, &tw->tw_accesshandle);
 
 	if (result != DDI_SUCCESS) {

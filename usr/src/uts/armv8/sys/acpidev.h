@@ -82,6 +82,7 @@ extern "C" {
 #define	ACPIDEV_HID_DW_APB_UART		"HISI0031"	/* DesignWare 8250 */
 #define	ACPIDEV_HID_NS16550		"PNP0501"	/* 16550-compatible */
 #define	ACPIDEV_HID_XHCI		"PNP0D10"	/* xHCI (with debug) */
+#define	ACPIDEV_HID_EHCI		"PNP0D20"	/* EHCI (no debug) */
 
 /* Device names for ACPI objects. */
 #define	ACPIDEV_NODE_NAME_ROOT		"fw"
