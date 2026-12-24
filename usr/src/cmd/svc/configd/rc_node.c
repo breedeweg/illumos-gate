@@ -6348,6 +6348,7 @@ rc_iter_next(rc_node_iter_t *iter, rc_node_ptr_t *out, uint32_t type)
 	rc_node_t *np = iter->rni_parent;
 	rc_node_t *res;
 	int rc;
+	boolean_t held;
 
 	if (iter->rni_type == REP_PROTOCOL_ENTITY_VALUE)
 		return (REP_PROTOCOL_FAIL_BAD_REQUEST);
@@ -6395,6 +6396,13 @@ rc_iter_next(rc_node_iter_t *iter, rc_node_ptr_t *out, uint32_t type)
 	assert(np->rn_flags & RC_NODE_HAS_CHILDREN);
 
 	for (;;) {
+		/*
+		 * res is a child of np, and np->rn_lock keeps it alive.  Where
+		 * that lock is dropped below, res must be held: a transaction
+		 * committed meanwhile makes res OLD, and its last release then
+		 * frees it.  Such a hold is handed to the caller (held).
+		 */
+		held = B_FALSE;
 		res = uu_list_walk_next(iter->rni_iter);
 		if (res == NULL) {
 			rc_node_t *parent = iter->rni_parent;
@@ -6463,6 +6471,8 @@ rc_iter_next(rc_node_iter_t *iter, rc_node_ptr_t *out, uint32_t type)
 #if COMPOSITION_DEPTH == 2
 			assert(iter->rni_clevel == 1);
 
+			rc_node_hold(res);	/* While we drop np->rn_lock */
+
 			(void) pthread_mutex_unlock(&np->rn_lock);
 			(void) pthread_mutex_lock(&ent->rn_lock);
 			rc = rc_node_find_named_child(ent, res->rn_name, type,
@@ -6471,21 +6481,34 @@ rc_iter_next(rc_node_iter_t *iter, rc_node_ptr_t *out, uint32_t type)
 				rc_node_rele(pg);
 			(void) pthread_mutex_unlock(&ent->rn_lock);
 			if (rc != REP_PROTOCOL_SUCCESS) {
+				rc_node_rele(res);
 				rc_node_clear(out, 0);
 				return (rc);
 			}
+
+			if (pg != NULL) {
+				/* Keep going. */
+				rc_node_rele(res);
+				(void) pthread_mutex_lock(&np->rn_lock);
+				if (!rc_node_wait_flag(np, RC_NODE_DYING)) {
+					(void) pthread_mutex_unlock(
+					    &np->rn_lock);
+					rc_node_clear(out, 1);
+					return (REP_PROTOCOL_FAIL_DELETED);
+				}
+				continue;
+			}
+
 			(void) pthread_mutex_lock(&np->rn_lock);
 
 			/* Make sure np isn't being deleted all of a sudden. */
 			if (!rc_node_wait_flag(np, RC_NODE_DYING)) {
 				(void) pthread_mutex_unlock(&np->rn_lock);
+				rc_node_rele(res);
 				rc_node_clear(out, 1);
 				return (REP_PROTOCOL_FAIL_DELETED);
 			}
-
-			if (pg != NULL)
-				/* Keep going. */
-				continue;
+			held = B_TRUE;
 #else
 #error This code must be updated.
 #endif
@@ -6528,15 +6551,8 @@ rc_iter_next(rc_node_iter_t *iter, rc_node_ptr_t *out, uint32_t type)
 			}
 
 			if (pg == NULL) {
-				(void) pthread_mutex_unlock(&np->rn_lock);
-				rc_node_rele(res);
-				(void) pthread_mutex_lock(&np->rn_lock);
-				if (!rc_node_wait_flag(np, RC_NODE_DYING)) {
-					(void) pthread_mutex_unlock(&np->
-					    rn_lock);
-					rc_node_clear(out, 1);
-					return (REP_PROTOCOL_FAIL_DELETED);
-				}
+				/* Hand our hold on res to the caller. */
+				held = B_TRUE;
 			} else {
 				rc_node_t *cpg;
 
@@ -6563,17 +6579,19 @@ rc_iter_next(rc_node_iter_t *iter, rc_node_ptr_t *out, uint32_t type)
 					    rn_lock);
 					rc_node_destroy(cpg);
 					rc_node_rele(pg);
-					rc_node_rele(res);
 					(void) pthread_mutex_lock(&np->
 					    rn_lock);
 					if (!rc_node_wait_flag(np,
 					    RC_NODE_DYING)) {
 						(void) pthread_mutex_unlock(&
 						    np->rn_lock);
+						rc_node_rele(res);
 						rc_node_clear(out, 1);
 						return
 						    (REP_PROTOCOL_FAIL_DELETED);
 					}
+					/* Our hold goes to the caller. */
+					held = B_TRUE;
 					break;
 
 				case REP_PROTOCOL_FAIL_NO_RESOURCES:
@@ -6595,7 +6613,8 @@ rc_iter_next(rc_node_iter_t *iter, rc_node_ptr_t *out, uint32_t type)
 #endif
 		}
 
-		rc_node_hold(res);
+		if (!held)
+			rc_node_hold(res);
 		(void) pthread_mutex_unlock(&np->rn_lock);
 		break;
 	}
