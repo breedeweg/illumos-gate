@@ -51,6 +51,7 @@ file path=platform/armv8/kernel/drv/$(ARCH)/cpudrv
 file path=platform/armv8/kernel/drv/$(ARCH)/cpunex
 file path=platform/armv8/kernel/drv/$(ARCH)/efi
 file path=platform/armv8/kernel/drv/$(ARCH)/efifb
+file path=platform/armv8/kernel/drv/$(ARCH)/eqos
 file path=platform/armv8/kernel/drv/$(ARCH)/gicthree
 file path=platform/armv8/kernel/drv/$(ARCH)/gictwo
 file path=platform/armv8/kernel/drv/$(ARCH)/gicv2m
@@ -137,6 +138,7 @@ driver name=devfdt perms="* 0400 root sys"
 driver name=ecam alias=pci-host-ecam-generic
 driver name=efi perms="* 0600 root sys" devlink=type=ddi_pseudo;name=efi\t\M0
 driver name=efifb
+driver name=eqos perms="* 0666 root sys" alias=snps,dwmac-4.20a
 driver name=gicthree alias=arm,gic-v3
 driver name=gictwo \
     alias=arm,cortex-a15-gic \
