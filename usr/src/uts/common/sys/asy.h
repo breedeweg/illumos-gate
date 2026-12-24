@@ -26,6 +26,7 @@
  * Copyright (c) 1992, 2010, Oracle and/or its affiliates. All rights reserved.
  * Copyright 2026 Oxide Computer Company
  * Copyright 2024 Hans Rosenfeld
+ * Copyright 2026 William Wanders
  */
 
 #ifndef	_SYS_ASY_H
@@ -47,6 +48,14 @@ extern "C" {
 #define	ASY_BUS_UNKNOWN	(-1)
 
 #define	ASY_MINOR_LEN	(40)
+
+/*
+ * Synopsys DesignWare APB UART: UART Status Register (register 31) and its
+ * busy bit. While busy, writes to LCR are ignored (and raise a busy-detect
+ * interrupt, cleared by reading USR).
+ */
+#define	ASY_DW_USR		31
+#define	ASY_DW_USR_BUSY		0x01
 
 #define	COM1_IOADDR	0x3f8
 #define	COM2_IOADDR	0x2f8
@@ -178,6 +187,8 @@ typedef enum {
 #define	ASY_ISR_ID_TMO	0x0c	/* Character timeout (16550A and up) */
 #define	ASY_ISR_ID_THRE	0x02	/* Transmitter Holding Register Empty */
 #define	ASY_ISR_ID_MST	0x00	/* Modem Status changed */
+#define	ASY_ISR_ID_BUSY	0x07	/* LCR written while busy (DesignWare) */
+#define	ASY_ISR_ID_MASK	0x0f	/* ISR bits that hold the interrupt id */
 #define	ASY_ISR_ID_XOFF	0x10	/* Received XOFF / special character (16650) */
 #define	ASY_ISR_ID_RCTS	0x20	/* RTS/CTS changed (16650) */
 
@@ -422,6 +433,10 @@ struct asycom {
 	uchar_t		asy_com_port;	/* COM port number, or zero */
 	uchar_t		asy_fifor;	/* FIFOR register setting */
 	uint8_t		asy_acr;	/* 16950 additional control register */
+	uint_t		asy_reg_shift;	/* register stride is 1 << reg_shift */
+	uint_t		asy_reg_width;	/* register access width: 1 or 4 */
+	uint32_t	asy_clock;	/* input clock in Hz, 0 = 1.8432MHz */
+	boolean_t	asy_dw_apb;	/* Synopsys DesignWare APB UART */
 #ifdef DEBUG
 	int		asy_msint_cnt;	/* number of times in async_msint */
 #endif

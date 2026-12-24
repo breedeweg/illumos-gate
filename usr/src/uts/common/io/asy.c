@@ -29,6 +29,7 @@
  * Copyright (c) 2016 by Delphix. All rights reserved.
  * Copyright 2026 Oxide Computer Company
  * Copyright 2024 Hans Rosenfeld
+ * Copyright 2026 William Wanders
  */
 
 
@@ -67,6 +68,12 @@
 #include <sys/policy.h>
 #include <sys/sysmacros.h>
 #include <sys/cpu.h>
+#if defined(__aarch64__)
+#include <sys/ddi_implfuncs.h>
+
+/* As in armv8 machsystm.h: ttya to ttyz */
+#define	ASY_MAX_PA_PORTS	(('z' - 'a') + 1)
+#endif
 
 /*
  * set the RX FIFO trigger_level to half the RX FIFO size for now
@@ -183,6 +190,7 @@ static uint8_t	asy_get_reg(const struct asycom *, asy_reg_t);
 
 static void	asy_put(const struct asycom *, asy_reg_t, uint8_t);
 static uint8_t	asy_get(const struct asycom *, asy_reg_t);
+static boolean_t asy_quiesce_raw(const struct asycom *);
 
 static void	asy_set(const struct asycom *, asy_reg_t, uint8_t);
 static void	asy_clr(const struct asycom *, asy_reg_t, uint8_t);
@@ -322,6 +330,24 @@ static struct {
 	[B3000000] =	{ UNSUPPORTED },	/* 3000000 baud */
 	[B3500000] =	{ UNSUPPORTED },	/* 3500000 baud */
 	[B4000000] =	{ UNSUPPORTED },	/* 4000000 baud */
+};
+
+/*
+ * Line speeds by termios index, for UARTs with a "clock-frequency" property
+ * whose divisor is computed rather than taken from asy_baud_tab.
+ */
+static const uint_t asy_baud_speed[] = {
+	[B0] = 0,		[B50] = 50,		[B75] = 75,
+	[B110] = 110,		[B134] = 134,		[B150] = 150,
+	[B200] = 200,		[B300] = 300,		[B600] = 600,
+	[B1200] = 1200,		[B1800] = 1800,		[B2400] = 2400,
+	[B4800] = 4800,		[B9600] = 9600,		[B19200] = 19200,
+	[B38400] = 38400,	[B57600] = 57600,	[B76800] = 76800,
+	[B115200] = 115200,	[B153600] = 153600,	[B230400] = 230400,
+	[B307200] = 307200,	[B460800] = 460800,	[B921600] = 921600,
+	[B1000000] = 1000000,	[B1152000] = 1152000,	[B1500000] = 1500000,
+	[B2000000] = 2000000,	[B2500000] = 2500000,	[B3000000] = 3000000,
+	[B3500000] = 3500000,	[B4000000] = 4000000,
 };
 
 /*
@@ -698,13 +724,72 @@ asy_get_ext(const struct asycom *asy, asy_reg_t reg)
 	return (val);
 }
 
+/*
+ * Raw register access by register number. Most UARTs have byte registers at
+ * consecutive addresses; memory-mapped ones on SoCs often space them out
+ * (reg-shift) and want 32-bit accesses (reg-io-width).
+ */
+static void
+asy_raw_put(const struct asycom *asy, uint_t off, uint8_t val)
+{
+	uint8_t *addr = asy->asy_ioaddr + ((uintptr_t)off << asy->asy_reg_shift);
+
+	if (asy->asy_reg_width == 4)
+		ddi_put32(asy->asy_iohandle, (uint32_t *)addr, val);
+	else
+		ddi_put8(asy->asy_iohandle, addr, val);
+}
+
+static uint8_t
+asy_raw_get(const struct asycom *asy, uint_t off)
+{
+	uint8_t *addr = asy->asy_ioaddr + ((uintptr_t)off << asy->asy_reg_shift);
+
+	if (asy->asy_reg_width == 4)
+		return (ddi_get32(asy->asy_iohandle, (uint32_t *)addr) & 0xff);
+
+	return (ddi_get8(asy->asy_iohandle, addr));
+}
+
+/*
+ * The DesignWare APB UART ignores LCR writes while it is busy (transmitting,
+ * or with data in the receive FIFO). Wait for it to go idle, and if a write
+ * still doesn't stick, empty the FIFOs and try again.
+ */
+static void
+asy_dw_put_lcr(const struct asycom *asy, uint8_t val)
+{
+	uint_t off = asy_reg_table[ASY_LCR].asy_reg_off;
+	int i;
+
+	for (i = 0; i < 10000 &&
+	    (asy_raw_get(asy, ASY_DW_USR) & ASY_DW_USR_BUSY) != 0; i++)
+		drv_usecwait(10);
+
+	for (i = 0; i < 4; i++) {
+		asy_raw_put(asy, off, val);
+		if (asy_raw_get(asy, off) == val)
+			return;
+
+		asy_raw_put(asy, asy_reg_table[ASY_FCR].asy_reg_off,
+		    ASY_FCR_FIFO_EN);
+		asy_raw_put(asy, asy_reg_table[ASY_FCR].asy_reg_off,
+		    ASY_FCR_FIFO_EN | ASY_FCR_RHR_FL | ASY_FCR_THR_FL);
+		asy_raw_put(asy, asy_reg_table[ASY_FCR].asy_reg_off,
+		    asy->asy_fifor);
+		(void) asy_raw_get(asy, asy_reg_table[ASY_RHR].asy_reg_off);
+	}
+}
+
 static void
 asy_put_reg(const struct asycom *asy, asy_reg_t reg, uint8_t val)
 {
 	ASSERT(asy->asy_hwtype >= asy_reg_table[reg].asy_min_hwtype);
 
-	ddi_put8(asy->asy_iohandle,
-	    asy->asy_ioaddr + asy_reg_table[reg].asy_reg_off, val);
+	if (reg == ASY_LCR && asy->asy_dw_apb)
+		asy_dw_put_lcr(asy, val);
+	else
+		asy_raw_put(asy, asy_reg_table[reg].asy_reg_off, val);
 }
 
 static uint8_t
@@ -712,8 +797,31 @@ asy_get_reg(const struct asycom *asy, asy_reg_t reg)
 {
 	ASSERT(asy->asy_hwtype >= asy_reg_table[reg].asy_min_hwtype);
 
-	return (ddi_get8(asy->asy_iohandle,
-	    asy->asy_ioaddr + asy_reg_table[reg].asy_reg_off));
+	return (asy_raw_get(asy, asy_reg_table[reg].asy_reg_off));
+}
+
+/*
+ * Clear whatever interrupt the UART may have pending, using only the 8250
+ * registers, before the chip has been identified: firmware or the boot
+ * console may have left one (on the DesignWare UART, a busy-detect
+ * interrupt, which IER doesn't mask). Returns B_TRUE if one was pending.
+ */
+static boolean_t
+asy_quiesce_raw(const struct asycom *asy)
+{
+	uint8_t isr = asy_raw_get(asy, asy_reg_table[ASY_ISR].asy_reg_off);
+	boolean_t pending = (isr & ASY_ISR_NOINTR) == 0;
+
+	if (asy->asy_dw_apb) {
+		if ((isr & ASY_ISR_ID_MASK) == ASY_ISR_ID_BUSY)
+			pending = B_TRUE;
+		(void) asy_raw_get(asy, ASY_DW_USR);
+	}
+	(void) asy_raw_get(asy, asy_reg_table[ASY_LSR].asy_reg_off);
+	(void) asy_raw_get(asy, asy_reg_table[ASY_RHR].asy_reg_off);
+	(void) asy_raw_get(asy, asy_reg_table[ASY_MSR].asy_reg_off);
+
+	return (pending);
 }
 
 static void
@@ -782,6 +890,35 @@ asy_disable_interrupts(const struct asycom *asy, uint8_t intr)
 	asy_clr(asy, ASY_IER, intr);
 }
 
+/*
+ * Divisor for a UART with a known input clock, or 0 if the speed can't be
+ * reached within 3%.
+ */
+static uint_t
+asy_clock_divisor(const struct asycom *asy, int baudrate)
+{
+	uint64_t speed, div, actual;
+
+	if (asy->asy_clock == 0 || baudrate <= 0 ||
+	    baudrate >= ARRAY_SIZE(asy_baud_speed))
+		return (0);
+
+	speed = asy_baud_speed[baudrate];
+	if (speed == 0)
+		return (0);
+
+	div = (asy->asy_clock + 8 * speed) / (16 * speed);
+	if (div == 0 || div > 0xffff)
+		return (0);
+
+	actual = asy->asy_clock / (16 * div);
+	if ((actual > speed ? actual - speed : speed - actual) * 100 >
+	    speed * 3)
+		return (0);
+
+	return ((uint_t)div);
+}
+
 static void
 asy_set_baudrate(const struct asycom *asy, int baudrate)
 {
@@ -789,6 +926,28 @@ asy_set_baudrate(const struct asycom *asy, int baudrate)
 
 	if (baudrate == 0)
 		return;
+
+	if (asy->asy_clock != 0) {
+		uint_t div = asy_clock_divisor(asy, baudrate);
+
+		if (div == 0)
+			return;
+
+		if (asy->asy_hwtype >= ASY_16950) {
+			asy_put(asy, ASY_CKS, 0);
+			asy_put(asy, ASY_TCR, 0);
+		}
+
+		ASY_DPRINTF(asy, ASY_DEBUG_IOCTL,
+		    "setting baudrate %d, divisor 0x%04x (clock %u)",
+		    baudrate, div, asy->asy_clock);
+
+		asy_set(asy, ASY_LCR, ASY_LCR_DLAB);
+		asy_put(asy, ASY_DLL, div & 0xff);
+		asy_put(asy, ASY_DLH, (div >> 8) & 0xff);
+		asy_clr(asy, ASY_LCR, ASY_LCR_DLAB);
+		return;
+	}
 
 	if (baudrate >= ARRAY_SIZE(asy_baud_tab))
 		return;
@@ -839,9 +998,17 @@ asy_wait_baudrate(struct asycom *asy)
 {
 	struct asyncline *async = asy->asy_priv;
 	int rate = BAUDINDEX(async->async_ttycommon.t_cflag);
-	clock_t usec =
-	    ((((clock_t)asy_baud_tab[rate].asy_dlh) << 8) |
-	    ((clock_t)asy_baud_tab[rate].asy_dll)) * 16 * 2;
+	clock_t usec;
+
+	if (asy->asy_clock != 0) {
+		/* The same wait as below: 32 / 115200 s per divisor step. */
+		usec = (rate > 0 && rate < ARRAY_SIZE(asy_baud_speed) &&
+		    asy_baud_speed[rate] != 0) ?
+		    3686400 / asy_baud_speed[rate] + 1 : 1000;
+	} else {
+		usec = ((((clock_t)asy_baud_tab[rate].asy_dlh) << 8) |
+		    ((clock_t)asy_baud_tab[rate].asy_dll)) * 16 * 2;
+	}
 
 	ASSERT(mutex_owned(&asy->asy_excl));
 	ASSERT(mutex_owned(&asy->asy_excl_hi));
@@ -1020,6 +1187,26 @@ asy_get_io_regnum_isa(dev_info_t *devi, struct asycom *asy)
 	return (regnum);
 }
 
+/*
+ * A memory-mapped UART described by firmware (ACPI or a device tree): the
+ * registers are the first "reg" entry.
+ */
+static int
+asy_get_io_regnum_mmio(dev_info_t *devinfo, struct asycom *asy)
+{
+	int nregs;
+	off_t size;
+
+	if (ddi_dev_nregs(devinfo, &nregs) != DDI_SUCCESS || nregs < 1)
+		return (-1);
+
+	if (ddi_dev_regsize(devinfo, 0, &size) != DDI_SUCCESS ||
+	    size < (off_t)(8 << asy->asy_reg_shift))
+		return (-1);
+
+	return (0);
+}
+
 static int
 asy_get_io_regnum(dev_info_t *devinfo, struct asycom *asy)
 {
@@ -1029,9 +1216,115 @@ asy_get_io_regnum(dev_info_t *devinfo, struct asycom *asy)
 	case ASY_BUS_PCI:
 		return (asy_get_io_regnum_pci(devinfo, asy));
 	default:
-		return (-1);
+		return (asy_get_io_regnum_mmio(devinfo, asy));
 	}
 }
+
+static boolean_t
+asy_is_compatible(dev_info_t *devi, const char *name)
+{
+	char **compat;
+	uint_t ncompat, i;
+	boolean_t found = B_FALSE;
+
+	if (ddi_prop_lookup_string_array(DDI_DEV_T_ANY, devi,
+	    DDI_PROP_DONTPASS, "compatible", &compat, &ncompat) !=
+	    DDI_PROP_SUCCESS)
+		return (B_FALSE);
+
+	for (i = 0; i < ncompat && !found; i++) {
+		if (strcmp(compat[i], name) == 0)
+			found = B_TRUE;
+	}
+
+	ddi_prop_free(compat);
+	return (found);
+}
+
+/*
+ * Register layout and input clock of a memory-mapped UART, from the
+ * properties firmware gives it (ACPI _DSD or device tree): "reg-shift",
+ * "reg-io-width" and "clock-frequency". Without them the UART is a
+ * PC-style one: byte registers at consecutive addresses, 1.8432MHz clock.
+ */
+/*
+ * An integer property that may be 32 or 64 bits wide: ACPI _DSD integers
+ * become int64 properties (except clock-frequency), device tree cells int.
+ */
+static int64_t
+asy_prop_get_int(dev_info_t *devi, const char *name, int64_t defval)
+{
+	int64_t v;
+
+	v = ddi_prop_get_int64(DDI_DEV_T_ANY, devi, DDI_PROP_DONTPASS,
+	    (char *)name, INT64_MIN);
+	if (v != INT64_MIN)
+		return (v);
+
+	return (ddi_prop_get_int(DDI_DEV_T_ANY, devi, DDI_PROP_DONTPASS,
+	    (char *)name, (int)defval));
+}
+
+static int
+asy_get_reg_layout(dev_info_t *devi, struct asycom *asy)
+{
+	int64_t shift, width, clock;
+
+	shift = asy_prop_get_int(devi, "reg-shift", 0);
+	width = asy_prop_get_int(devi, "reg-io-width", 1);
+	clock = asy_prop_get_int(devi, "clock-frequency", 0);
+
+	if (shift < 0 || shift > 3 || (width != 1 && width != 4) ||
+	    clock < 0 || clock > UINT32_MAX) {
+		dev_err(devi, CE_WARN, "unsupported register layout: "
+		    "reg-shift %ld, reg-io-width %ld, clock-frequency %ld",
+		    (long)shift, (long)width, (long)clock);
+		return (DDI_FAILURE);
+	}
+
+	asy->asy_reg_shift = (uint_t)shift;
+	asy->asy_reg_width = (uint_t)width;
+	asy->asy_clock = (uint32_t)clock;
+	asy->asy_dw_apb = asy_is_compatible(devi, "HISI0031") ||
+	    asy_is_compatible(devi, "8250dw") ||
+	    asy_is_compatible(devi, "snps,dw-apb-uart");
+
+	return (DDI_SUCCESS);
+}
+
+#if defined(__aarch64__)
+/*
+ * On aarch64 the loader names the UARTs it found, by CPU physical address,
+ * in "motherboard-serial-ports-pa" (first entry ttya, and so on); fakebop
+ * makes that a property of the root node.
+ */
+static void
+asy_match_pa_port(dev_info_t *devi, struct asycom *asy, int regnum)
+{
+	int64_t *ports;
+	uint_t nports, i;
+	struct regspec *rp;
+	uint64_t pa;
+
+	if (ddi_prop_lookup_int64_array(DDI_DEV_T_ANY, ddi_root_node(), 0,
+	    "motherboard-serial-ports-pa", &ports, &nports) !=
+	    DDI_PROP_SUCCESS)
+		return;
+
+	rp = i_ddi_rnumber_to_regspec(devi, regnum);
+	if (rp != NULL && i_ddi_bus_to_cpu(devi, rp->regspec_addr,
+	    rp->regspec_size, &pa) == DDI_SUCCESS) {
+		for (i = 0; i < nports && i < ASY_MAX_PA_PORTS; i++) {
+			if (ports[i] != 0 && (uint64_t)ports[i] == pa) {
+				asy->asy_com_port = i + 1;
+				break;
+			}
+		}
+	}
+
+	ddi_prop_free(ports);
+}
+#endif
 
 static void
 asy_intr_free(struct asycom *asy)
@@ -1482,6 +1775,9 @@ asyattach(dev_info_t *devi, ddi_attach_cmd_t cmd)
 #endif
 	asy->asy_unit = instance;
 
+	if (asy_get_reg_layout(devi, asy) != DDI_SUCCESS)
+		goto fail;
+
 	regnum = asy_get_io_regnum(devi, asy);
 
 	if (regnum < 0 ||
@@ -1510,6 +1806,10 @@ asyattach(dev_info_t *devi, ddi_attach_cmd_t cmd)
 			break;
 		}
 	}
+#if defined(__aarch64__)
+	if (asy->asy_com_port == 0)
+		asy_match_pa_port(devi, asy, regnum);
+#endif
 
 	/*
 	 * It appears that there was async hardware that on reset did not clear
@@ -1519,8 +1819,8 @@ asyattach(dev_info_t *devi, ddi_attach_cmd_t cmd)
 	 * Don't use asy_disable_interrupts() as the mutexes haven't been
 	 * initialized yet.
 	 */
-	ddi_put8(asy->asy_iohandle,
-	    asy->asy_ioaddr + asy_reg_table[ASY_IER].asy_reg_off, 0);
+	asy_raw_put(asy, asy_reg_table[ASY_IER].asy_reg_off, 0);
+	(void) asy_quiesce_raw(asy);
 
 	/*
 	 * Establish default settings:
@@ -1835,6 +2135,13 @@ asy_identify_chip(dev_info_t *devi, struct asycom *asy)
 	int isr, lsr, mcr, spr;
 	dev_t dev;
 	uint_t hwtype;
+	/*
+	 * The DesignWare UART is a 16550A as far as we're concerned: its
+	 * FIFO depth is fixed, and probing for the 16650's enhanced registers
+	 * (LCR 0xbf) would write its FCR instead.
+	 */
+	int maxchip = asy->asy_dw_apb ? MIN(asymaxchip, ASY_16550A) :
+	    asymaxchip;
 
 	/*
 	 * Initially, we'll assume we have the highest supported chip model
@@ -1877,7 +2184,7 @@ asy_identify_chip(dev_info_t *devi, struct asycom *asy)
 	asy_put(asy, ASY_FCR, 0x00);				 /* disable */
 	asy_put(asy, ASY_FCR, ASY_FCR_FIFO_EN);			 /* enable */
 	asy_put(asy, ASY_FCR, ASY_FCR_FIFO_EN | ASY_FCR_RHR_FL); /* reset */
-	if (asymaxchip >= ASY_16650 && asy_scr_test) {
+	if (maxchip >= ASY_16650 && asy_scr_test) {
 		/*
 		 * Reset 16650 enhanced regs also, in case we have one of these
 		 */
@@ -1890,7 +2197,7 @@ asy_identify_chip(dev_info_t *devi, struct asycom *asy)
 	 */
 
 	asy->asy_fifor = 0;
-	if (asymaxchip >= ASY_16550A)
+	if (maxchip >= ASY_16550A)
 		asy->asy_fifor |=
 		    ASY_FCR_FIFO_EN | ASY_FCR_DMA | (asy_trig_level & 0xff);
 
@@ -1898,7 +2205,7 @@ asy_identify_chip(dev_info_t *devi, struct asycom *asy)
 	 * On the 16750, FCR[5] enables the 64 byte FIFO. FCR[5] can only be set
 	 * while LCR[7] = 1 (DLAB), which is taken care of by asy_reset_fifo().
 	 */
-	if (asymaxchip >= ASY_16750)
+	if (maxchip >= ASY_16750)
 		asy->asy_fifor |= ASY_FCR_FIFO64;
 
 	asy_reset_fifo(asy, ASY_FCR_THR_FL | ASY_FCR_RHR_FL);
@@ -1955,7 +2262,7 @@ asy_identify_chip(dev_info_t *devi, struct asycom *asy)
 		asy->asy_fifor = 0;
 	}
 
-	if (hwtype > asymaxchip) {
+	if (hwtype > maxchip) {
 		asyerror(asy, CE_WARN, "UART @ %p "
 		    "unexpected probe result: "
 		    "FCR=0x%02x ISR=0x%02x MCR=0x%02x",
@@ -1976,7 +2283,7 @@ asy_identify_chip(dev_info_t *devi, struct asycom *asy)
 	 * Check for Exar/Startech ST16C650 or newer, which will still look like
 	 * a 16550A until we enable its enhanced mode.
 	 */
-	if (hwtype >= ASY_16550A && asymaxchip >= ASY_16650 &&
+	if (hwtype >= ASY_16550A && maxchip >= ASY_16650 &&
 	    asy_scr_test) {
 		/*
 		 * Write the XOFF2 register, which shadows SPR on the 16650.
@@ -2015,7 +2322,7 @@ asy_identify_chip(dev_info_t *devi, struct asycom *asy)
 	 * If we think we got a 16650, we may actually have a 16950, so check
 	 * for that.
 	 */
-	if (hwtype >= ASY_16650 && asymaxchip >= ASY_16950) {
+	if (hwtype >= ASY_16650 && maxchip >= ASY_16950) {
 		uint8_t ier, asr;
 
 		/*
@@ -2872,6 +3179,9 @@ asy_baudok(struct asycom *asy)
 
 	baudrate = BAUDINDEX(async->async_ttycommon.t_cflag);
 
+	if (asy->asy_clock != 0)
+		return (baudrate == 0 || asy_clock_divisor(asy, baudrate) != 0);
+
 	if (baudrate >= ARRAY_SIZE(asy_baud_tab))
 		return (0);
 
@@ -2899,6 +3209,19 @@ asyintr(caddr_t argasy, caddr_t argunused __unused)
 	int			ret_status = DDI_INTR_UNCLAIMED;
 
 	mutex_enter(&asy->asy_excl_hi);
+
+	/*
+	 * The handler is installed before asy_identify_chip() has run, and an
+	 * interrupt the UART already had pending arrives right away: don't
+	 * use the type-checked register accessors yet.
+	 */
+	if (asy->asy_hwtype == 0) {
+		if (asy_quiesce_raw(asy))
+			ret_status = DDI_INTR_CLAIMED;
+		mutex_exit(&asy->asy_excl_hi);
+		return (ret_status);
+	}
+
 	async = asy->asy_priv;
 	if (async == NULL ||
 	    (async->async_flags & (ASYNC_ISOPEN|ASYNC_WOPEN)) == 0) {
@@ -2908,7 +3231,12 @@ asyintr(caddr_t argasy, caddr_t argunused __unused)
 		    "not open async=%p flags=0x%x interrupt_id=0x%x",
 		    async, async == NULL ? 0 : async->async_flags, intr_id);
 
-		if ((intr_id & ASY_ISR_NOINTR) == 0) {
+		if (asy->asy_dw_apb &&
+		    (intr_id & ASY_ISR_ID_MASK) == ASY_ISR_ID_BUSY) {
+			/* Reading USR clears the busy-detect interrupt. */
+			(void) asy_raw_get(asy, ASY_DW_USR);
+			ret_status = DDI_INTR_CLAIMED;
+		} else if ((intr_id & ASY_ISR_NOINTR) == 0) {
 			/*
 			 * reset the device by:
 			 *	reading line status
@@ -2956,6 +3284,13 @@ asyintr(caddr_t argasy, caddr_t argunused __unused)
 		ASY_DPRINTF(asy, ASY_DEBUG_INTR,
 		    "interrupt_id=0x%x LSR=0x%x",
 		    intr_id, lsr);
+
+		if (asy->asy_dw_apb &&
+		    (intr_id & ASY_ISR_ID_MASK) == ASY_ISR_ID_BUSY) {
+			/* Reading USR clears the busy-detect interrupt. */
+			(void) asy_raw_get(asy, ASY_DW_USR);
+			continue;
+		}
 
 		if (intr_id & ASY_ISR_NOINTR)
 			break;

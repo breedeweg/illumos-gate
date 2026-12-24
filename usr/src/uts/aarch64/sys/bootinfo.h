@@ -27,6 +27,7 @@
 /*
  * Copyright 2020 Joyent, Inc.
  * Copyright 2026 Michael van der Westhuizen
+ * Copyright 2026 William Wanders
  */
 
 #ifndef	_SYS_BOOTINFO_H
@@ -40,10 +41,18 @@ extern "C" {
 
 typedef enum {
 	XBI_BSVC_UART_NONE	= 0x0,
+	/*
+	 * DBG2/SPCR serial port subtypes. 0x0000 (full 16550) can't be used
+	 * here as it collides with "none"; the loader reports a 16550 as
+	 * 0x0001 or 0x0012, with its register layout in
+	 * bi_bsvc_uart_reg_shift and bi_bsvc_uart_reg_width.
+	 */
+	XBI_BSVC_UART_NS16550_SUBSET = 0x0001,
 	XBI_BSVC_UART_PL011	= 0x0003,
 	XBI_BSVC_UART_SBSA2X	= 0x000d,
 	XBI_BSVC_UART_SBSA	= 0x000e,
-	XBI_BSVC_UART_BCM2835	= 0x0010
+	XBI_BSVC_UART_BCM2835	= 0x0010,
+	XBI_BSVC_UART_NS16550_GAS = 0x0012
 } xbi_bsvc_uart_type_t;
 
 /* BEGIN CSTYLED */
@@ -135,6 +144,8 @@ struct xboot_info {
 	uint32_t		bi_psci_cpu_off_id;
 	uint32_t		bi_psci_cpu_on_id;
 	uint32_t		bi_psci_migrate_id;
+	uint32_t		bi_bsvc_uart_reg_shift; /* 16550 reg stride */
+	uint32_t		bi_bsvc_uart_reg_width; /* 16550 access: 1/4 */
 };
 
 #ifdef	__cplusplus

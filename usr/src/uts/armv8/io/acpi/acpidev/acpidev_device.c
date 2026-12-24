@@ -69,6 +69,8 @@ static char *acpidev_device_hid_skiplist[] = {
  */
 static char *acpidev_device_well_known_hids[] = {
 	ACPIDEV_HID_ARM_PL011,
+	ACPIDEV_HID_DW_APB_UART,	/* asy(4D) */
+	ACPIDEV_HID_NS16550,		/* asy(4D) */
 	ACPIDEV_HID_GED,
 	ACPIDEV_HID_PWRBTN,
 };
@@ -320,7 +322,15 @@ acpidev_device_probe(acpidev_walk_info_t *infop)
 		rc = AE_OK;
 	}
 
-	if (rc == AE_OK && infop->awi_op_type == ACPIDEV_OP_BOOT_REPROBE) {
+	/*
+	 * Only objects that got a device node in the first pass: a disabled
+	 * device (_STA 0, such as the SoC UARTs a board doesn't use) comes
+	 * back from acpidev_process_object() as AE_NOT_EXIST, which is
+	 * treated as success above, and has no awi_dip.
+	 */
+	if (rc == AE_OK && infop->awi_op_type == ACPIDEV_OP_BOOT_REPROBE &&
+	    (infop->awi_flags & ACPIDEV_WI_DEVICE_CREATED) != 0 &&
+	    infop->awi_dip != NULL) {
 		if (acpidev_match_device_id(infop->awi_info,
 		    ACPIDEV_ARRAY_PARAM(acpidev_device_well_known_hids))) {
 			rc = acpidev_device_resource_process(infop);

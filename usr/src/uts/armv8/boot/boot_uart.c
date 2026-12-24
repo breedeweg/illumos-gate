@@ -11,6 +11,7 @@
 
 /*
  * Copyright 2025 Michael van der Westhuizen
+ * Copyright 2026 William Wanders
  */
 
 /*
@@ -30,8 +31,16 @@
 #define	SBSA_UARTFR_TXFF		(1 << 5)
 #define	SBSA_UARTFR_RXFE		(1 << 4)
 
+#define	NS16550_RBR			0	/* receive buffer (read) */
+#define	NS16550_THR			0	/* transmit holding (write) */
+#define	NS16550_LSR			5	/* line status */
+#define	NS16550_LSR_DR			(1 << 0)
+#define	NS16550_LSR_THRE		(1 << 5)
+
 static caddr_t boot_uart_mmio_base = NULL;
 static xbi_bsvc_uart_type_t boot_uart_type = XBI_BSVC_UART_NONE;
+static uint32_t boot_uart_reg_shift = 0;
+static uint32_t boot_uart_reg_width = 1;
 
 static void
 boot_uart_writereg32(uint32_t reg, uint32_t val)
@@ -43,6 +52,40 @@ static uint32_t
 boot_uart_readreg32(uint32_t reg)
 {
 	return (*((volatile uint32_t *)(boot_uart_mmio_base + reg)));
+}
+
+static boolean_t
+boot_uart_is_ns16550(void)
+{
+	return (boot_uart_type == XBI_BSVC_UART_NS16550_SUBSET ||
+	    boot_uart_type == XBI_BSVC_UART_NS16550_GAS);
+}
+
+/*
+ * 16550 registers are numbered; memory-mapped ones are often spaced out
+ * (reg-shift) and accessed 32 bits wide (reg-io-width), as on the
+ * DesignWare APB UART.
+ */
+static void
+boot_uart_ns16550_put(uint32_t reg, uint8_t val)
+{
+	caddr_t addr = boot_uart_mmio_base + (reg << boot_uart_reg_shift);
+
+	if (boot_uart_reg_width == 4)
+		*((volatile uint32_t *)addr) = val;
+	else
+		*((volatile uint8_t *)addr) = val;
+}
+
+static uint8_t
+boot_uart_ns16550_get(uint32_t reg)
+{
+	caddr_t addr = boot_uart_mmio_base + (reg << boot_uart_reg_shift);
+
+	if (boot_uart_reg_width == 4)
+		return (*((volatile uint32_t *)addr) & 0xff);
+
+	return (*((volatile uint8_t *)addr));
 }
 
 static void
@@ -74,6 +117,10 @@ boot_uart_ischar(void)
 	if (boot_uart_mmio_base == NULL)
 		return (0);
 
+	if (boot_uart_is_ns16550())
+		return ((boot_uart_ns16550_get(NS16550_LSR) &
+		    NS16550_LSR_DR) != 0);
+
 	return (!(boot_uart_readreg32(SBSA_UARTFR) & SBSA_UARTFR_RXFE));
 }
 
@@ -86,6 +133,9 @@ boot_uart_getchar(void)
 	while (!boot_uart_ischar())
 		boot_uart_yield();
 
+	if (boot_uart_is_ns16550())
+		return (boot_uart_ns16550_get(NS16550_RBR));
+
 	return (boot_uart_readreg32(SBSA_UARTDR) & 0xff);
 }
 
@@ -94,6 +144,25 @@ boot_uart_putchar(int c)
 {
 	if (boot_uart_mmio_base == NULL)
 		return;
+
+	if (boot_uart_is_ns16550()) {
+		if ((c & 0xff) == '\n')
+			boot_uart_putchar('\r');
+
+		while (!(boot_uart_ns16550_get(NS16550_LSR) &
+		    NS16550_LSR_THRE))
+			boot_uart_yield();
+		boot_uart_ns16550_put(NS16550_THR, c & 0xff);
+
+		/*
+		 * As for the SBSA UART, wait for the FIFO to drain, so that
+		 * nothing is lost when the kernel's driver takes over.
+		 */
+		while (!(boot_uart_ns16550_get(NS16550_LSR) &
+		    NS16550_LSR_THRE))
+			boot_uart_yield();
+		return;
+	}
 
 	while (boot_uart_readreg32(SBSA_UARTFR) & SBSA_UARTFR_TXFF)
 		boot_uart_yield();
@@ -166,6 +235,18 @@ boot_uart_init(struct xboot_info *xbp)
 	case XBI_BSVC_UART_SBSA2X:	/* fallthrough */
 	case XBI_BSVC_UART_SBSA:	/* fallthrough */
 	case XBI_BSVC_UART_BCM2835:
+		break;
+	case XBI_BSVC_UART_NS16550_SUBSET:	/* fallthrough */
+	case XBI_BSVC_UART_NS16550_GAS:
+		boot_uart_reg_shift = xbp->bi_bsvc_uart_reg_shift;
+		boot_uart_reg_width = xbp->bi_bsvc_uart_reg_width;
+		if (boot_uart_reg_width == 0)
+			boot_uart_reg_width = 1;
+		if (boot_uart_reg_shift > 3 ||
+		    (boot_uart_reg_width != 1 && boot_uart_reg_width != 4)) {
+			boot_uart_mmio_base = NULL;
+			boot_uart_type = XBI_BSVC_UART_NONE;
+		}
 		break;
 	default:
 		boot_uart_mmio_base = NULL;

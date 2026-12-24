@@ -29,6 +29,7 @@
 /*
  * Copyright 2017 Hayashi Naoyuki
  * Copyright 2025 Michael van der Westhuizen
+ * Copyright 2026 William Wanders
  */
 
 /*
@@ -36,6 +37,7 @@
  */
 
 #include <sys/types.h>
+#include <sys/sysmacros.h>
 #include <sys/param.h>
 #include <sys/cmn_err.h>
 #include <sys/systm.h>
@@ -255,26 +257,33 @@ static char *
 plat_ttypath(int inum)
 {
 	static char path[MAXPATHLEN];
+	/*
+	 * The PL011/SBSA UART driver is called ns16550a; 16550-compatible
+	 * UARTs (such as the DesignWare APB UART) are driven by asy.
+	 */
+	static const char *drivers[] = { "ns16550a", "asy" };
 	char *bp;
 	major_t major;
-	dev_info_t *dip;
+	dev_info_t *dip = NULL;
+	uint_t i;
 
 	if (inum < 0 || inum > 25)
 		return (NULL);
 
-	/* XXXARM: we really need to work on asy */
-	if ((major = ddi_name_to_major("ns16550a")) == (major_t)-1)
-		return (NULL);
-
-	if ((dip = devnamesp[major].dn_head) == NULL)
-		return (NULL);
-
-	for (; dip != NULL; dip = ddi_get_next(dip)) {
-		if (i_ddi_attach_node_hierarchy(dip) != DDI_SUCCESS)
+	for (i = 0; i < ARRAY_SIZE(drivers) && dip == NULL; i++) {
+		if ((major = ddi_name_to_major(drivers[i])) == (major_t)-1)
 			continue;
 
-		if (DEVI(dip)->devi_minor->ddm_name[0] == ('a' + (char)inum))
-			break;
+		for (dip = devnamesp[major].dn_head; dip != NULL;
+		    dip = ddi_get_next(dip)) {
+			if (i_ddi_attach_node_hierarchy(dip) != DDI_SUCCESS)
+				continue;
+
+			if (DEVI(dip)->devi_minor != NULL &&
+			    DEVI(dip)->devi_minor->ddm_name[0] ==
+			    ('a' + (char)inum))
+				break;
+		}
 	}
 
 	if (dip == NULL)
