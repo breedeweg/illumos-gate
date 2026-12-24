@@ -19,10 +19,13 @@
  * compatible is "snps,dwmac-4.20a", as the RK3566's GMAC1 in the ODROID-M1S's
  * EDK2 firmware.
  *
- * The firmware does the SoC's part and we rely on it: clocks and resets, the
- * RGMII mode and delays (GRF), and the transmit clock's rate, which follows
- * the link speed and is set in the CRU.  EDK2 leaves it at 125 MHz, so only a
- * 1000 Mb/s link carries traffic; we say so when the PHY comes up slower.
+ * The firmware does the SoC's part and we rely on it: clocks and resets, and
+ * the RGMII mode and delays (GRF).  The transmit clock's rate follows the link
+ * speed (125, 25, 2.5 MHz) and is set in the CRU, which only the firmware
+ * knows: our EDK2 has a _DSM for it (eqos_dsm_uuid, function 1, the speed in
+ * Mb/s), called when the link comes up.  Without it the clock stays at the
+ * firmware's 125 MHz, so only a 1000 Mb/s link carries traffic; we say so when
+ * the PHY comes up slower.
  *
  * One DMA channel, one queue each way.  The device is not cache coherent
  * (_CCA 0): the descriptor rings are in uncached memory, so the CPU and the
@@ -36,7 +39,7 @@
  *
  * Not yet: checksum offload, TSO, interrupt moderation, jumbo frames,
  * multicast hash filtering (multicast is passed whole once one is joined),
- * flow control, the link speed's clock.
+ * flow control.
  */
 
 #include <sys/types.h>
@@ -59,6 +62,8 @@
 #include <sys/dlpi.h>
 #include <sys/mii.h>
 #include <sys/miiregs.h>
+#include <sys/acpi/acpi.h>
+#include <sys/acpica.h>
 
 /* MAC registers */
 #define	EQOS_MAC_CONFIG		0x0000
@@ -249,6 +254,7 @@ typedef struct eqos {
 	mii_handle_t		e_mii;
 	uint8_t			e_phyaddr;
 	link_state_t		e_link;
+	boolean_t		e_speed_dsm;	/* firmware sets the clock */
 
 	uint32_t		e_hwf[3];
 	uint8_t			e_fw_mac[ETHERADDRL];	/* left by firmware */
@@ -434,6 +440,57 @@ eqos_mac_link(eqos_t *ep)
 	mutex_exit(&ep->e_genlock);
 }
 
+/*
+ * The firmware's transmit clock method: _DSM 7cc87364-ab34-45f2-83cf-
+ * 292f9fa811bf; function 0 the functions it has (a bitmap), function 1 sets
+ * the clock for a speed in Mb/s (10, 100, 1000) and returns it, 0 if none.
+ */
+static uint8_t eqos_dsm_uuid[16] = {
+	0x64, 0x73, 0xc8, 0x7c, 0x34, 0xab, 0xf2, 0x45,
+	0x83, 0xcf, 0x29, 0x2f, 0x9f, 0xa8, 0x11, 0xbf
+};
+
+static uint64_t
+eqos_dsm(eqos_t *ep, uint64_t func, uint64_t arg)
+{
+	ACPI_HANDLE	hdl;
+	ACPI_OBJECT	args[4], pkg, *ret;
+	ACPI_OBJECT_LIST arglist;
+	ACPI_BUFFER	rb = { ACPI_ALLOCATE_BUFFER, NULL };
+	uint64_t	rv = 0;
+
+	if (ACPI_FAILURE(acpica_get_handle(ep->e_dip, &hdl)))
+		return (0);
+	pkg.Type = ACPI_TYPE_INTEGER;
+	pkg.Integer.Value = arg;
+	args[0].Type = ACPI_TYPE_BUFFER;
+	args[0].Buffer.Length = sizeof (eqos_dsm_uuid);
+	args[0].Buffer.Pointer = eqos_dsm_uuid;
+	args[1].Type = ACPI_TYPE_INTEGER;
+	args[1].Integer.Value = 0;
+	args[2].Type = ACPI_TYPE_INTEGER;
+	args[2].Integer.Value = func;
+	args[3].Type = ACPI_TYPE_PACKAGE;
+	args[3].Package.Count = 1;
+	args[3].Package.Elements = &pkg;
+	arglist.Count = 4;
+	arglist.Pointer = args;
+
+	if (ACPI_SUCCESS(AcpiEvaluateObject(hdl, "_DSM", &arglist, &rb)) &&
+	    rb.Pointer != NULL) {
+		ret = rb.Pointer;
+		if (ret->Type == ACPI_TYPE_INTEGER) {
+			rv = ret->Integer.Value;
+		} else if (ret->Type == ACPI_TYPE_BUFFER &&
+		    ret->Buffer.Length > 0) {
+			rv = ret->Buffer.Pointer[0];
+		}
+	}
+	if (rb.Pointer != NULL)
+		AcpiOsFree(rb.Pointer);
+	return (rv);
+}
+
 static void
 eqos_mii_notify(void *arg, link_state_t link)
 {
@@ -443,7 +500,13 @@ eqos_mii_notify(void *arg, link_state_t link)
 		int speed = mii_get_speed(ep->e_mii);	/* Mb/s */
 
 		eqos_mac_link(ep);
-		if (speed != 1000) {
+		if (ep->e_speed_dsm) {
+			if (eqos_dsm(ep, 1, speed) != (uint64_t)speed) {
+				dev_err(ep->e_dip, CE_WARN, "link at %d Mb/s: "
+				    "the firmware didn't set the transmit "
+				    "clock for it", speed);
+			}
+		} else if (speed != 1000) {
 			dev_err(ep->e_dip, CE_WARN, "link at %d Mb/s: the "
 			    "transmit clock is set for 1000 Mb/s only", speed);
 		}
@@ -1438,6 +1501,7 @@ eqos_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	}
 	ep->e_intr_added = B_TRUE;
 
+	ep->e_speed_dsm = (eqos_dsm(ep, 0, 0) & 0x3) == 0x3;
 	if ((ep->e_mii = mii_alloc(ep, dip, &eqos_mii_ops)) == NULL) {
 		dev_err(dip, CE_WARN, "mii_alloc failed");
 		goto fail;

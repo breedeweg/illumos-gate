@@ -24,7 +24,7 @@ include $(UTSBASE)/armv8/Makefile.armv8
 ALL_TARGET	= $(BINARY)
 INSTALL_TARGET	= $(BINARY) $(ROOTMODULE)
 
-LDFLAGS		+= -Nmisc/mac -Nmisc/mii
+LDFLAGS		+= -Nmisc/mac -Nmisc/mii -Nmisc/acpica
 
 .KEEP_STATE:
 
