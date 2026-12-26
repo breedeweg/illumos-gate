@@ -1,0 +1,70 @@
+.\"
+.\" This file and its contents are supplied under the terms of the
+.\" Common Development and Distribution License ("CDDL"), version 1.0.
+.\" You may only use this file in accordance with the terms of version
+.\" 1.0 of the CDDL.
+.\"
+.\" A full copy of the text of the CDDL should have accompanied this
+.\" source.  A copy of the CDDL is also available via the Internet at
+.\" http://www.illumos.org/license/CDDL.
+.\"
+.\"
+.\" Copyright 2026 William Wanders
+.\"
+.Dd December 26, 2026
+.Dt DWWDT 4D
+.Os
+.Sh NAME
+.Nm dwwdt
+.Nd Synopsys DesignWare APB watchdog driver
+.Sh DESCRIPTION
+The
+.Nm
+driver supports the Synopsys DesignWare APB watchdog timer, found in the
+Rockchip RK356x and other SoCs, described by the firmware as a device with the
+compatible
+.Dq snps,dw-wdt
+and a
+.Dq clock-frequency
+property.
+.Pp
+At attach the driver starts the watchdog with the shortest of its fixed
+timeout periods that is at least
+.Va dwwdt_timeout
+seconds, and the kernel restarts the counter every quarter of that period.
+If the kernel stops running its periodic handlers, the watchdog resets the
+system.
+A hang that leaves the kernel running, such as one of user processes only, is
+not detected.
+.Pp
+Once started, the watchdog can only be stopped by a reset, so the driver
+does not detach.
+While the kernel debugger has the system stopped, the counter is not
+restarted: a session longer than the timeout resets the system.
+.Pp
+At panic, the timeout is set to its maximum, about 89 seconds with a 24 MHz
+clock, and the counter is restarted once.
+A system that neither dumps nor reboots within that time is reset.
+.Sh TUNABLES
+These can be set in
+.Xr system 5 :
+.Bl -tag -width Va
+.It Va dwwdt_enable
+Set to 0 to attach without starting the watchdog.
+If the firmware has already started it, the driver keeps it from firing
+regardless.
+The default is 1.
+.It Va dwwdt_timeout
+The timeout wanted, in seconds.
+The default is 30, which gives 44.7 seconds with a 24 MHz clock.
+.El
+.Sh ARCHITECTURE
+.Sy aarch64
+.Sh FILES
+.Bl -tag -width Pa
+.It Pa /platform/armv8/kernel/drv/aarch64/dwwdt
+64-bit ELF kernel driver
+.El
+.Sh SEE ALSO
+.Xr kmdb 1 ,
+.Xr system 5

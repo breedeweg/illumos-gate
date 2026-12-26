@@ -43,6 +43,19 @@
  *			period at least this long is used (default 30,
  *			which is 2^30 cycles, 44.7 s, at 24 MHz)
  *	dwwdt_pet	0: stop restarting the counter (to test the reset)
+ *
+ * Possible improvements:
+ * - Interrupt mode (RMOD 1): the first timeout raises the interrupt (in the
+ *   DSDT), the second resets.  A handler could panic on the first one, so a
+ *   hang leaves a dump and a stack instead of a bare reset.
+ * - Blocks built with user-defined periods (USE_FIX_TOP clear), read from
+ *   COMP_PARAMS_2..5, are refused for now.
+ * - The clock: "clock-frequency" is trusted as given; nothing checks it.
+ * - Watching more than the kernel: an interface for a userland daemon (or
+ *   svc.startd) to pet it, so a userland hang is seen too.  illumos has no
+ *   common watchdog framework to plug into yet.
+ * - Timeouts other than the 16 fixed powers of two, and changing the timeout
+ *   at run time (the period is set once, at attach).
  */
 
 #include <sys/types.h>
@@ -59,7 +72,7 @@
 #define	WDT_CR_RMOD		(1U << 1)	/* interrupt, then reset */
 #define	WDT_TORR		0x04	/* timeout range */
 #define	WDT_TORR_TOP(t)		(((t) & 0xf) | (((t) & 0xf) << 4))
-#define	WDT_CCVR		0x08	/* current counter value */
+#define	WDT_CCVR		0x08	/* current counter value (for mdb) */
 #define	WDT_CRR			0x0c	/* counter restart */
 #define	WDT_CRR_KICK		0x76
 #define	WDT_COMP_PARAMS_1	0xf4
@@ -80,10 +93,10 @@ typedef struct dwwdt {
 	ddi_acc_handle_t	dd_regh;
 	caddr_t			dd_regs;
 	uint64_t		dd_freq;	/* "clock-frequency", Hz */
-	uint_t			dd_top;
+	uint_t			dd_top;		/* for mdb */
 	ddi_periodic_t		dd_periodic;
-	callb_id_t		dd_panic_cb;
-	uint64_t		dd_pets;
+	callb_id_t		dd_panic_cb;	/* never deleted, see below */
+	uint64_t		dd_pets;	/* restarts, for mdb */
 } dwwdt_t;
 
 static ddi_device_acc_attr_t dwwdt_regattr = {
@@ -228,8 +241,9 @@ fail:
 }
 
 /*
- * A started watchdog can't be stopped, so the driver stays.  If it never
- * started it, it may go.
+ * A started watchdog can't be stopped, so the driver stays: the periodic
+ * handler and the panic callback are never removed.  If it never started
+ * it, it added neither and may go.
  */
 static int
 dwwdt_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
