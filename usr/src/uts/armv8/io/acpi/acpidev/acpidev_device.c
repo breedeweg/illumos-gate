@@ -106,6 +106,7 @@ acpidev_device_is_usb_hc(ACPI_DEVICE_INFO *info)
 static const char *acpidev_device_dsd_compatibles[] = {
 	"snps,dwmac-4.20a",		/* eqos(4D): DWC Ethernet QoS */
 	"rockchip,rk3288-dw-mshc",	/* dwmmc: DW MSHC, RK356x SD card slot */
+	"snps,dw-wdt",			/* dwwdt: DW watchdog, RK356x */
 };
 
 static boolean_t

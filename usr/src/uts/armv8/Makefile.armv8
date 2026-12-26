@@ -229,6 +229,7 @@ DRV_KMODS += gicv2m
 DRV_KMODS += gicv3_its
 DRV_KMODS += eqos
 DRV_KMODS += dwmmc
+DRV_KMODS += dwwdt
 DRV_KMODS += pl03one
 DRV_KMODS += efi
 DRV_KMODS += efitod
