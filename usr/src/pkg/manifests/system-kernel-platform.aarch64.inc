@@ -49,6 +49,7 @@ file path=platform/armv8/kernel/drv/$(ARCH)/acpipwrbtn
 file path=platform/armv8/kernel/drv/$(ARCH)/arm_gtmr
 file path=platform/armv8/kernel/drv/$(ARCH)/cpudrv
 file path=platform/armv8/kernel/drv/$(ARCH)/cpunex
+file path=platform/armv8/kernel/drv/$(ARCH)/dwwdt
 file path=platform/armv8/kernel/drv/$(ARCH)/efi
 file path=platform/armv8/kernel/drv/$(ARCH)/efifb
 file path=platform/armv8/kernel/drv/$(ARCH)/gicthree
@@ -81,6 +82,7 @@ file path=platform/armv8/kernel/tod/$(ARCH)/pl03one mode=0755
 file path=usr/lib/devfsadm/linkmod/SUNW_misc_link_aarch64.so
 file path=usr/share/man/man4d/acpipcc.4d
 file path=usr/share/man/man4d/devfdt.4d
+file path=usr/share/man/man4d/dwwdt.4d
 file path=usr/share/man/man4d/ecam.4d
 file path=usr/share/man/man4d/efi.4d
 file path=usr/share/man/man4d/simple-bus.4d
@@ -134,6 +136,7 @@ driver name=cpudrv \
     alias=arm,neoverse-v3ae
 driver name=cpunex
 driver name=devfdt perms="* 0400 root sys"
+driver name=dwwdt alias=snps,dw-wdt
 driver name=ecam alias=pci-host-ecam-generic
 driver name=efi perms="* 0600 root sys" devlink=type=ddi_pseudo;name=efi\t\M0
 driver name=efifb

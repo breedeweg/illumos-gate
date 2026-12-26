@@ -260,6 +260,7 @@ aarch64_MANFILES=	acpipcc.4d		\
 			bcm2711_sensors.4d	\
 			bfe.4d			\
 			devfdt.4d		\
+			dwwdt.4d		\
 			ecam.4d			\
 			elxl.4d			\
 			ena.4d			\
