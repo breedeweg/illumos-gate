@@ -2085,6 +2085,43 @@ lookup_pwd(struct method_context *mcp)
 	}
 }
 
+extern int _getgroupsbymember(const char *, gid_t[], int, int);
+
+/*
+ * Look up, in the restarter, what restarter_set_method_context() would
+ * otherwise get from the name services in the fork1() child: the passwd
+ * entry when the method sets no group or sets a project, and the list
+ * initgroups() would set when it sets no supplementary groups (in groups[],
+ * its length in igroups). A lookup that fails here is left to the child,
+ * which tries again and reports the error as before.
+ */
+static void
+prefetch_ids(struct method_context *cip)
+{
+	long max;
+	int n;
+
+	cip->igroups = -1;
+
+	if (cip->gid != (gid_t)-1 && cip->ngroups != -1 &&
+	    cip->project == NULL)
+		return;
+
+	if (lookup_pwd(cip) != 0 || cip->ngroups != -1)
+		return;
+
+	/* As initgroups(cip->pwd.pw_name, cip->gid) does. */
+	if ((max = sysconf(_SC_NGROUPS_MAX)) <= 0)
+		return;
+	if (max > NGROUPS_MAX)
+		max = NGROUPS_MAX;
+	cip->groups[0] = cip->gid;
+	n = _getgroupsbymember(cip->pwd.pw_name, cip->groups, (int)max,
+	    (cip->gid <= MAXUID) ? 1 : 0);
+	if (n >= 0)
+		cip->igroups = n;
+}
+
 /*
  * Get the user id for str.  Returns 0 on success or
  *   ERANGE	the uid is too big
@@ -3450,6 +3487,7 @@ restarter_get_method_context(uint_t version, scf_instance_t *inst,
 		cip->working_dir = NULL;
 	}
 
+	prefetch_ids(cip);
 	*mcpp = cip;
 
 out:
@@ -3458,7 +3496,7 @@ out:
 	scf_pg_destroy(instpg);
 	scf_pg_destroy(methpg);
 
-	if (cip->pwbuf != NULL) {
+	if (err->type != 0 && cip->pwbuf != NULL) {
 		free(cip->pwbuf);
 		cip->pwbuf = NULL;
 	}
@@ -3521,7 +3559,12 @@ restarter_set_method_context(struct method_context *cip, const char **fp)
 	pid_t mypid = -1;
 	int r, ret;
 
-	cip->pwbuf = NULL;
+	/*
+	 * A restarter calls this in the child of a fork1(). If it has other
+	 * threads, a name service lock one of them held at the fork stays held
+	 * in the child, so the passwd entry and the initgroups() list come from
+	 * the parent (prefetch_ids()); a lookup here is only the fallback.
+	 */
 	*fp = NULL;
 
 	if (cip->gid != (gid_t)-1) {
@@ -3566,7 +3609,15 @@ restarter_set_method_context(struct method_context *cip, const char **fp)
 		}
 	}
 
-	if (cip->ngroups == -1) {
+	if (cip->ngroups == -1 && cip->igroups >= 0) {
+		if (setgroups(cip->igroups, cip->groups) != 0) {
+			*fp = "setgroups";
+
+			ret = errno;
+			assert(ret == EINVAL || ret == EPERM);
+			goto out;
+		}
+	} else if (cip->ngroups == -1) {
 		if (cip->pwbuf == NULL) {
 			switch (ret = lookup_pwd(cip)) {
 			case 0:
@@ -3827,6 +3878,7 @@ restarter_free_method_context(struct method_context *mcp)
 	free(mcp->corefile_pattern);
 	free(mcp->project);
 	free(mcp->resource_pool);
+	free(mcp->pwbuf);
 	free(mcp);
 }
 
