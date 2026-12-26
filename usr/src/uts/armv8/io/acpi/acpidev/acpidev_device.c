@@ -73,6 +73,51 @@ static char *acpidev_device_well_known_hids[] = {
 	ACPIDEV_HID_PWRBTN,
 };
 
+/*
+ * PRP0001 devices with one of these _DSD compatible names get nodes too.
+ */
+#define	ACPIDEV_HID_PRP0001	"PRP0001"
+#define	ACPIDEV_DSD_COMPAT_MAX	8
+static const char *acpidev_device_dsd_compatibles[] = {
+	"snps,dw-wdt",			/* dwwdt(4D): DW APB watchdog */
+};
+
+static boolean_t
+acpidev_device_is_known_prp(ACPI_HANDLE hdl, ACPI_DEVICE_INFO *info)
+{
+	char *compat[ACPIDEV_DSD_COMPAT_MAX];
+	boolean_t found = B_FALSE;
+	uint_t n, i, j;
+
+	if ((info->Valid & ACPI_VALID_HID) == 0 ||
+	    strcmp(info->HardwareId.String, ACPIDEV_HID_PRP0001) != 0) {
+		return (B_FALSE);
+	}
+
+	n = acpidev_devprop_compatible(hdl, compat, ACPIDEV_DSD_COMPAT_MAX);
+	for (i = 0; i < n; i++) {
+		for (j = 0; j < sizeof (acpidev_device_dsd_compatibles) /
+		    sizeof (acpidev_device_dsd_compatibles[0]);
+		    j++) {
+			if (strcmp(compat[i],
+			    acpidev_device_dsd_compatibles[j]) == 0) {
+				found = B_TRUE;
+			}
+		}
+		strfree(compat[i]);
+	}
+
+	return (found);
+}
+
+static boolean_t
+acpidev_device_is_known(ACPI_HANDLE hdl, ACPI_DEVICE_INFO *info)
+{
+	return (acpidev_match_device_id(info,
+	    ACPIDEV_ARRAY_PARAM(acpidev_device_well_known_hids)) ||
+	    acpidev_device_is_known_prp(hdl, info));
+}
+
 static ACPI_STATUS acpidev_device_probe(acpidev_walk_info_t *infop);
 static acpidev_filter_result_t acpidev_device_filter(acpidev_walk_info_t *infop,
     char *devname, int maxlen);
@@ -320,9 +365,14 @@ acpidev_device_probe(acpidev_walk_info_t *infop)
 		rc = AE_OK;
 	}
 
-	if (rc == AE_OK && infop->awi_op_type == ACPIDEV_OP_BOOT_REPROBE) {
-		if (acpidev_match_device_id(infop->awi_info,
-		    ACPIDEV_ARRAY_PARAM(acpidev_device_well_known_hids))) {
+	/*
+	 * A disabled device (_STA 0) returns AE_NOT_EXIST, treated as success
+	 * above, and has no node to reprobe.
+	 */
+	if (rc == AE_OK && infop->awi_op_type == ACPIDEV_OP_BOOT_REPROBE &&
+	    (infop->awi_flags & ACPIDEV_WI_DEVICE_CREATED) != 0 &&
+	    infop->awi_dip != NULL) {
+		if (acpidev_device_is_known(infop->awi_hdl, infop->awi_info)) {
 			rc = acpidev_device_resource_process(infop);
 		}
 	}
@@ -403,8 +453,7 @@ acpidev_device_filter_known_leaves(acpidev_walk_info_t *infop, ACPI_HANDLE hdl,
 		return (ACPIDEV_FILTER_SKIP);
 	}
 
-	if (!acpidev_match_device_id(infop->awi_info,
-	    ACPIDEV_ARRAY_PARAM(acpidev_device_well_known_hids))) {
+	if (!acpidev_device_is_known(infop->awi_hdl, infop->awi_info)) {
 		return (ACPIDEV_FILTER_CONTINUE);
 	}
 
@@ -447,6 +496,8 @@ acpidev_device_init(acpidev_walk_info_t *infop)
 	UINT32 i;
 	UINT32 j;
 	char **compat;
+	char *dsd_compat[ACPIDEV_DSD_COMPAT_MAX];
+	UINT32 ndsd;
 	char cls_str[10 + 6 + 1];	/* mmioclass,<cls> */
 	char *compatible[] = {
 		ACPIDEV_TYPE_DEVICE,
@@ -460,8 +511,7 @@ acpidev_device_init(acpidev_walk_info_t *infop)
 		return (AE_ERROR);
 	}
 
-	if (!acpidev_match_device_id(infop->awi_info,
-	    ACPIDEV_ARRAY_PARAM(acpidev_device_well_known_hids))) {
+	if (!acpidev_device_is_known(infop->awi_hdl, infop->awi_info)) {
 		if (ACPI_FAILURE(acpidev_set_compatible(infop,
 		    ACPIDEV_ARRAY_PARAM(compatible)))) {
 			return (AE_ERROR);
@@ -491,6 +541,13 @@ acpidev_device_init(acpidev_walk_info_t *infop)
 	compat = NULL;
 	nstatic = sizeof (compatible) / sizeof (compatible[0]);
 	ncls = 0;
+	ndsd = 0;
+
+	/* For a PRP0001 device, its _DSD compatible names come first */
+	if (acpidev_device_is_known_prp(infop->awi_hdl, infop->awi_info)) {
+		ndsd = acpidev_devprop_compatible(infop->awi_hdl, dsd_compat,
+		    ACPIDEV_DSD_COMPAT_MAX);
+	}
 
 	if (infop->awi_info->Valid & ACPI_VALID_CLS &&
 	    infop->awi_info->ClassCode.Length <= 7 &&
@@ -498,11 +555,15 @@ acpidev_device_init(acpidev_walk_info_t *infop)
 		ncls = 1;
 	}
 
-	entries = ncls + nstatic;
+	entries = ndsd + ncls + nstatic;
 
 	compat = kmem_zalloc(sizeof (char *) * entries, KM_SLEEP);
 
 	i = 0;
+
+	for (j = 0; j < ndsd; ++j, ++i) {
+		compat[i] = dsd_compat[j];
+	}
 
 	/* Add the _CLS entry, if present and well-formed */
 	if (ncls != 0) {
