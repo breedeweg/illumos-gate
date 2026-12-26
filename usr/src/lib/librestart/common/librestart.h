@@ -295,6 +295,7 @@ struct method_context {
 	struct passwd	pwd;
 	char		*pwbuf;
 	ssize_t		pwbufsz;
+	int		igroups;	/* -1, or initgroups() list size */
 };
 
 /*
