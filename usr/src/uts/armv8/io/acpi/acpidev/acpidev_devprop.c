@@ -690,11 +690,8 @@ acpidev_devprop_process(acpidev_walk_info_t *infop)
 }
 
 /*
- * Copy the "compatible" strings of a device's _DSD Device Properties (a
- * string, or a package of strings) into compat, at most max of them, each
- * ddi_strdup()ed for the caller to strfree().  A PRP0001 device has no
- * identity but these.  Returns how many were copied; 0 if there is no _DSD
- * or no "compatible" in it.  Usable in any pass: it touches no devinfo node.
+ * Copy up to max "compatible" strings from a device's _DSD into compat; the
+ * caller strfree()s them.  Returns how many were copied.
  */
 uint_t
 acpidev_devprop_compatible(ACPI_HANDLE hdl, char **compat, uint_t max)

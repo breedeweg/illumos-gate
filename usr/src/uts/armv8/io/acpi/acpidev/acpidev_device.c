@@ -97,15 +97,13 @@ acpidev_device_is_usb_hc(ACPI_DEVICE_INFO *info)
 }
 
 /*
- * A PRP0001 device has no identity but the "compatible" of its _DSD Device
- * Properties.  Those with one of these names are made into nodes too, with
- * all their _DSD compatible names first in their compatible.
+ * PRP0001 devices with one of these _DSD compatible names get nodes too.
  */
 #define	ACPIDEV_HID_PRP0001	"PRP0001"
 #define	ACPIDEV_DSD_COMPAT_MAX	8
 static const char *acpidev_device_dsd_compatibles[] = {
 	"snps,dwmac-4.20a",		/* eqos(4D): DWC Ethernet QoS */
-	"rockchip,rk3288-dw-mshc",	/* dwmmc: DW MSHC, RK356x SD card slot */
+	"rockchip,rk3288-dw-mshc",	/* dwmmc: RK356x SD card slot */
 	"snps,dw-wdt",			/* dwwdt: DW watchdog, RK356x */
 	"rockchip,rk3568-tsadc",	/* rktsadc: TS-ADC alarm, RK356x */
 };
@@ -395,10 +393,8 @@ acpidev_device_probe(acpidev_walk_info_t *infop)
 	}
 
 	/*
-	 * Only objects that got a device node in the first pass: a disabled
-	 * device (_STA 0, such as the SoC UARTs a board doesn't use) comes
-	 * back from acpidev_process_object() as AE_NOT_EXIST, which is
-	 * treated as success above, and has no awi_dip.
+	 * A disabled device (_STA 0) returns AE_NOT_EXIST, treated as success
+	 * above, and has no node to reprobe.
 	 */
 	if (rc == AE_OK && infop->awi_op_type == ACPIDEV_OP_BOOT_REPROBE &&
 	    (infop->awi_flags & ACPIDEV_WI_DEVICE_CREATED) != 0 &&
@@ -574,7 +570,7 @@ acpidev_device_init(acpidev_walk_info_t *infop)
 	ncls = 0;
 	ndsd = 0;
 
-	/* A PRP0001 device: its _DSD compatible names come first */
+	/* For a PRP0001 device, its _DSD compatible names come first */
 	if (acpidev_device_is_known_prp(infop->awi_hdl, infop->awi_info)) {
 		ndsd = acpidev_devprop_compatible(infop->awi_hdl, dsd_compat,
 		    ACPIDEV_DSD_COMPAT_MAX);
@@ -592,7 +588,6 @@ acpidev_device_init(acpidev_walk_info_t *infop)
 
 	i = 0;
 
-	/* The _DSD compatible names, already allocated */
 	for (j = 0; j < ndsd; ++j, ++i) {
 		compat[i] = dsd_compat[j];
 	}

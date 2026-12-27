@@ -14,48 +14,15 @@
  */
 
 /*
- * Synopsys DesignWare APB watchdog timer ("dw_wdt"): the RK356x watchdog,
- * described by the EDK2 port's DSDT as a PRP0001 device with the compatible
- * "snps,dw-wdt", its registers, and the counter's "clock-frequency" (acpidev
- * makes the node).
+ * Synopsys DesignWare APB watchdog ("snps,dw-wdt"), as found in the RK356x.
  *
- * The kernel keeps it from firing: a ddi_periodic(9F) handler restarts the
- * counter every quarter of the timeout, so the system is reset when the
- * kernel stops running its periodic handlers (a hard hang); a hang of user
- * processes alone is not seen.  The counter counts down 2^(16 + TOP) cycles
- * (TOP 0-15, the fixed set; a block built with user-defined periods is
- * refused) and then resets the system (RMOD 0: no interrupt first).
+ * The kernel restarts the counter from a periodic handler, so the system is
+ * reset if the kernel hangs.  Once started the watchdog can't be stopped,
+ * so the driver doesn't detach.  At panic it gets its longest period and
+ * one restart, which gives a dump time to finish.
  *
- * Once enabled the watchdog cannot be stopped short of a reset, so the
- * driver never detaches, and a kmdb session longer than the timeout resets
- * the system: set dwwdt_enable to 0 in /etc/system to leave it off.  If the
- * firmware already started it, it is kept from firing with this timeout
- * regardless of dwwdt_enable.
- * At panic the timeout goes to its maximum (2^31 cycles, about 89 s at
- * 24 MHz) and the counter is restarted once, which leaves the dump that
- * long; nothing restarts it after that, so a system that doesn't reboot by
- * itself after a panic is reset then.
- *
- * Tunables:
- *	dwwdt_enable	0: attach, but don't start the watchdog (one the
- *			firmware started is restarted all the same)
- *	dwwdt_timeout	the timeout wanted, in seconds; the shortest
- *			period at least this long is used (default 30,
- *			which is 2^30 cycles, 44.7 s, at 24 MHz)
- *	dwwdt_pet	0: stop restarting the counter (to test the reset)
- *
- * Possible improvements:
- * - Interrupt mode (RMOD 1): the first timeout raises the interrupt (in the
- *   DSDT), the second resets.  A handler could panic on the first one, so a
- *   hang leaves a dump and a stack instead of a bare reset.
- * - Blocks built with user-defined periods (USE_FIX_TOP clear), read from
- *   COMP_PARAMS_2..5, are refused for now.
- * - The clock: "clock-frequency" is trusted as given; nothing checks it.
- * - Watching more than the kernel: an interface for a userland daemon (or
- *   svc.startd) to pet it, so a userland hang is seen too.  illumos has no
- *   common watchdog framework to plug into yet.
- * - Timeouts other than the 16 fixed powers of two, and changing the timeout
- *   at run time (the period is set once, at attach).
+ * dwwdt_enable (0 leaves it off) and dwwdt_timeout (in seconds) can be set
+ * in /etc/system.
  */
 
 #include <sys/types.h>
@@ -72,7 +39,6 @@
 #define	WDT_CR_RMOD		(1U << 1)	/* interrupt, then reset */
 #define	WDT_TORR		0x04	/* timeout range */
 #define	WDT_TORR_TOP(t)		(((t) & 0xf) | (((t) & 0xf) << 4))
-#define	WDT_CCVR		0x08	/* current counter value (for mdb) */
 #define	WDT_CRR			0x0c	/* counter restart */
 #define	WDT_CRR_KICK		0x76
 #define	WDT_COMP_PARAMS_1	0xf4
@@ -86,17 +52,14 @@
 
 int dwwdt_enable = 1;
 int dwwdt_timeout = 30;
-volatile int dwwdt_pet = 1;
 
 typedef struct dwwdt {
 	dev_info_t		*dd_dip;
 	ddi_acc_handle_t	dd_regh;
 	caddr_t			dd_regs;
 	uint64_t		dd_freq;	/* "clock-frequency", Hz */
-	uint_t			dd_top;		/* for mdb */
 	ddi_periodic_t		dd_periodic;
-	callb_id_t		dd_panic_cb;	/* never deleted, see below */
-	uint64_t		dd_pets;	/* restarts, for mdb */
+	callb_id_t		dd_panic_cb;
 } dwwdt_t;
 
 static ddi_device_acc_attr_t dwwdt_regattr = {
@@ -127,18 +90,10 @@ dwwdt_kick(dwwdt_t *dd)
 static void
 dwwdt_periodic(void *arg)
 {
-	dwwdt_t *dd = arg;
-
-	if (dwwdt_pet != 0) {
-		dwwdt_kick(dd);
-		dd->dd_pets++;
-	}
+	dwwdt_kick(arg);
 }
 
-/*
- * At panic: the longest timeout, and one restart.  Runs with the other CPUs
- * stopped and panicstr set; touches only the registers.
- */
+/* At panic: the longest period, and one restart. */
 static boolean_t
 dwwdt_panic(void *arg, int code)
 {
@@ -214,7 +169,6 @@ dwwdt_attach(dev_info_t *dip, ddi_attach_cmd_t cmd)
 	want_ms = (dwwdt_timeout > 0 ? dwwdt_timeout : 1) * 1000ULL;
 	for (t = 0; t < WDT_TOP_MAX && dwwdt_top_ms(dd, t) < want_ms; t++)
 		;
-	dd->dd_top = t;
 
 	/* TOP and TOP_INIT, then reset at the first timeout */
 	PUT32(dd, WDT_TORR, WDT_TORR_TOP(t));
@@ -240,11 +194,7 @@ fail:
 	return (DDI_FAILURE);
 }
 
-/*
- * A started watchdog can't be stopped, so the driver stays: the periodic
- * handler and the panic callback are never removed.  If it never started
- * it, it added neither and may go.
- */
+/* A started watchdog can't be stopped: only detach if we never started it. */
 static int
 dwwdt_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 {
@@ -257,10 +207,7 @@ dwwdt_detach(dev_info_t *dip, ddi_detach_cmd_t cmd)
 	return (DDI_SUCCESS);
 }
 
-/*
- * Fast reboot: the next kernel would have to restart the counter before the
- * timeout, which nothing guarantees.
- */
+/* No fast reboot once it runs: the next kernel might not restart it in time. */
 static int
 dwwdt_quiesce(dev_info_t *dip)
 {
