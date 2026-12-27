@@ -1,0 +1,69 @@
+.\"
+.\" This file and its contents are supplied under the terms of the
+.\" Common Development and Distribution License ("CDDL"), version 1.0.
+.\" You may only use this file in accordance with the terms of version
+.\" 1.0 of the CDDL.
+.\"
+.\" A full copy of the text of the CDDL should have accompanied this
+.\" source.  A copy of the CDDL is also available via the Internet at
+.\" http://www.illumos.org/license/CDDL.
+.\"
+.\"
+.\" Copyright 2026 William Wanders
+.\"
+.Dd December 27, 2026
+.Dt RKTSADC 4D
+.Os
+.Sh NAME
+.Nm rktsadc
+.Nd Rockchip TS-ADC temperature alarm driver
+.Sh DESCRIPTION
+The
+.Nm
+driver uses the high-temperature interrupt of the temperature sensor ADC
+.Pq TS-ADC
+of the Rockchip RK356x, described by the firmware as a device with the
+compatible
+.Dq rockchip,rk3568-tsadc .
+The firmware starts the CPU and GPU sensors; the driver attaches only if they
+are sampling.
+.Pp
+When a sensor reads above
+.Va rktsadc_alarm
+degrees C, the driver logs a warning with the temperature at once, and masks
+that sensor's alarm.
+Once a second it checks whether the temperature has fallen
+.Va rktsadc_hysteresis
+degrees below the alarm, and if so logs a notice and arms the alarm again.
+.Pp
+The driver only warns.
+The temperatures and the critical shutdown come from the firmware's ACPI
+thermal zones, and the firmware may also have set a hardware shutdown, which
+resets the system through the clock and reset unit; the alarm has to be below
+it.
+.Sh TUNABLES
+These can be set in
+.Xr system 5 ,
+or changed at run time with
+.Xr mdb 1 ;
+the driver arms the alarm again with the new values within a second.
+.Bl -tag -width Va
+.It Va rktsadc_alarm
+The alarm, in degrees C, from 40 to 120.
+Set to 0 to turn it off.
+The default is 105.
+.It Va rktsadc_hysteresis
+How far below the alarm, in degrees C, the temperature has to fall before it
+is armed again, from 1 to 20.
+The default is 5.
+.El
+.Sh ARCHITECTURE
+.Sy aarch64
+.Sh FILES
+.Bl -tag -width Pa
+.It Pa /platform/armv8/kernel/drv/aarch64/rktsadc
+64-bit ELF kernel driver
+.El
+.Sh SEE ALSO
+.Xr mdb 1 ,
+.Xr system 5

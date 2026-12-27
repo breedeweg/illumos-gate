@@ -60,6 +60,7 @@ file path=platform/armv8/kernel/drv/$(ARCH)/gictwo
 file path=platform/armv8/kernel/drv/$(ARCH)/gicv2m
 file path=platform/armv8/kernel/drv/$(ARCH)/gicv3_its
 file path=platform/armv8/kernel/drv/$(ARCH)/ns16550a
+file path=platform/armv8/kernel/drv/$(ARCH)/rktsadc
 file path=platform/armv8/kernel/drv/$(ARCH)/rootnex
 file path=platform/armv8/kernel/drv/$(ARCH)/simple-bus
 file path=platform/armv8/kernel/drv/acpiged.conf
@@ -89,6 +90,7 @@ file path=usr/share/man/man4d/devfdt.4d
 file path=usr/share/man/man4d/dwwdt.4d
 file path=usr/share/man/man4d/ecam.4d
 file path=usr/share/man/man4d/efi.4d
+file path=usr/share/man/man4d/rktsadc.4d
 file path=usr/share/man/man4d/simple-bus.4d
 driver name=acpiged alias=ACPI0013
 driver name=acpinex alias=acpivirtnex
@@ -156,5 +158,6 @@ driver name=gicv3_its alias=arm,gic-v3-its
 driver name=ns16550a \
     alias=ARMH0011 \
     alias=arm,pl011 perms="* 0666 root sys" perms="*,cu 0600 uucp uucp"
+driver name=rktsadc alias=rockchip,rk3568-tsadc
 driver name=rootnex
 driver name=simple-bus

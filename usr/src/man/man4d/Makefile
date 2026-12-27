@@ -275,6 +275,7 @@ aarch64_MANFILES=	acpipcc.4d		\
 			pcn.4d			\
 			qede.4d			\
 			ral.4d			\
+			rktsadc.4d		\
 			rtw.4d			\
 			rum.4d			\
 			rwd.4d			\

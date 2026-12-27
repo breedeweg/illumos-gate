@@ -175,6 +175,7 @@ GICV3_ITS_OBJS += gicv3_its.o
 EQOS_OBJS += eqos.o
 DWMMC_OBJS += dwmmc.o
 DWWDT_OBJS += dwwdt.o
+RKTSADC_OBJS += rktsadc.o
 
 PL03ONE_OBJS += pl03one.o
 
