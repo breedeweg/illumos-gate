@@ -201,7 +201,18 @@ static xc_msg_t *
 xc_get(void)
 {
 	struct machcpu *mcpup = &CPU->cpu_m;
-	xc_msg_t *msg = xc_extract(&mcpup->xc_msgbox);
+	xc_msg_t *msg;
+
+	/*
+	 * Don't store while polling an empty msgbox: xc_curmsg shares its
+	 * cache line, and the stores can starve a master's xc_insert().
+	 */
+	if (*(volatile xc_msg_t **)&mcpup->xc_msgbox == NULL) {
+		if (mcpup->xc_curmsg != NULL)
+			mcpup->xc_curmsg = NULL;
+		return (NULL);
+	}
+	msg = xc_extract(&mcpup->xc_msgbox);
 	mcpup->xc_curmsg = msg;
 	return (msg);
 }
