@@ -45,15 +45,14 @@
  * A note on priorities.
  *
  * A GICv2 implementation supports at least 16 (0-15) levels of priority.
- * However, only those priorities in the top-half can apply to the normal
- * world (this allows EL1-S to preempt EL1). In reality, this means that on
- * GIC implementations like that found on the Raspberry Pi4 we end up with
- * only eight usable priority mask values.
+ * However, the normal world sees only half of them, spread over the whole
+ * range (this allows EL1-S to preempt EL1). On the GIC-400 found on the
+ * Raspberry Pi4 that is 16 levels, in steps of 0x10.
  *
- * If we find ourselves on such a GIC we use a few bits of sub-priority to
- * order (but not preempt) interrupt delivery. This is safe, but not optimal.
- * If we're on a GIC with a sufficient number of NS priority levels we simply
- * map those to our IPLs.
+ * If we find ourselves on a GIC with only eight we use a few bits of
+ * sub-priority to order (but not preempt) interrupt delivery. This is safe,
+ * but not optimal. If we're on a GIC with a sufficient number of NS priority
+ * levels we simply map those to our IPLs.
  *
  * This bodge is local to the GICv2 implementation, as GICv3+ must implement
  * a minimum of 32 priority levels when the implementation supports two
@@ -184,6 +183,30 @@ static uint32_t standard_priorities[] = {
  * In the standard configuration we don't use sub-priority at all.
  */
 #define	STANDARD_BPR			0x00000000
+
+/*
+ * Sixteen NS levels: one per IPL.
+ */
+static uint32_t ns16_priorities[] = {
+	[0]	= 0xF0,
+	[1]	= 0xE0,
+	[2]	= 0xD0,
+	[3]	= 0xC0,
+	[4]	= 0xB0,	/* Disk */
+	[5]	= 0xA0,
+	[6]	= 0x90,
+	[7]	= 0x80,	/* NIC */
+	[8]	= 0x70,
+	[9]	= 0x60,
+	[10]	= 0x50,	/* Clock */
+	[11]	= 0x40,	/* Dispatcher */
+	[12]	= 0x30,
+	[13]	= 0x20,
+	[14]	= 0x10,
+	[15]	= 0x00,
+};
+
+#define	NS16_PRIORITY_PMR_MASK		0x000000F0
 
 /*
  * Required BPR is 3 bits
@@ -901,15 +924,20 @@ gicv2_cpu_init_raw(gicv2_conf_t *sc, cpu_t *cp)
 		 * Figure out how to map IPLs to GIC priorities.
 		 */
 		gicc_write(sc, GICC_PMR, 0xFF);
+		uint32_t pmr = gicc_read(sc, GICC_PMR);
 
-		if ((gicc_read(sc, GICC_PMR) & 0xf) == 0) {
-			gicv2_prio_map = bodged_priorities;
-			gicv2_prio_pmr_mask = BODGED_PRIORITY_PMR_MASK;
-			sc->gc_bpr = BODGED_BPR;
-		} else {
+		if ((pmr & 0x08) != 0) {
 			gicv2_prio_map = standard_priorities;
 			gicv2_prio_pmr_mask = STANDARD_PRIORITY_PMR_MASK;
 			sc->gc_bpr = STANDARD_BPR;
+		} else if ((pmr & 0x10) != 0) {
+			gicv2_prio_map = ns16_priorities;
+			gicv2_prio_pmr_mask = NS16_PRIORITY_PMR_MASK;
+			sc->gc_bpr = STANDARD_BPR;
+		} else {
+			gicv2_prio_map = bodged_priorities;
+			gicv2_prio_pmr_mask = BODGED_PRIORITY_PMR_MASK;
+			sc->gc_bpr = BODGED_BPR;
 		}
 
 		/*
