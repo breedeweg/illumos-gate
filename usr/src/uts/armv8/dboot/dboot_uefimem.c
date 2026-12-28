@@ -16,6 +16,8 @@
 #include <sys/types.h>
 #include <sys/bootinfo.h>
 #include <sys/null.h>
+#include <sys/memlist.h>
+#include <sys/memlist_impl.h>
 
 #include "dboot.h"
 
@@ -46,6 +48,9 @@ dboot_uefi_init_mem(caddr_t memmap, caddr_t scratch_addr, uint64_t scratch_size)
 	_BootScratchEnd = scratch_addr + scratch_size;
 
 	init_memlists();
+
+	/* alloc_phys() returns 0 for failure: never hand out page 0. */
+	(void) memlist_delete_span(0, 0x1000, &pfreelistp);
 	init_memory();
 
 	/* set the pointers */
