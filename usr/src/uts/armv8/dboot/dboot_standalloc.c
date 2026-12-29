@@ -83,6 +83,8 @@ alloc_phys(uint64_t size, uint64_t align)
 		return (0);
 
 	memlist_add_span(pa, size, &pallocp);
+	/* see dboot_dcache_clean_inval() */
+	dboot_dcache_clean_inval(pa, size);
 	bzero((void *)pa, size);
 	return (pa);
 }

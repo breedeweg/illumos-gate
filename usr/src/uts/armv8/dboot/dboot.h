@@ -69,6 +69,7 @@ extern int dboot_configure_acpi(void);
  */
 extern int dboot_uefi_init_mem(caddr_t memmap,
     caddr_t scratch_addr, uint64_t scratch_size);
+extern void dboot_dcache_clean_inval(uintptr_t addr, size_t len);
 
 extern void panic(const char *, ...) __attribute__((noreturn));
 
